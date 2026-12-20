@@ -277,7 +277,8 @@ a, button, [role="button"], summary { transition: color 0.18s, background-color 
 
 /* --- reduced motion: everything non-essential off, final states kept ------------------- */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+  /* The color game can explicitly opt in without changing any other screen. */
+  *:not(.cm-app[data-effects="on"] *), *:not(.cm-app[data-effects="on"] *)::before, *:not(.cm-app[data-effects="on"] *)::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     animation-timeline: auto !important;

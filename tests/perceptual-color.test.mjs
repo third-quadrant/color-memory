@@ -1,0 +1,238 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { exposureMs, formatAccuracy } from "../src/lib/color-game.ts";
+import { scoreDigitFrame, scoreRevealProgress } from "../src/lib/color-motion.ts";
+import {
+  deltaE00, distanceToAccuracy, evaluateColor, highestMilestone, interpolateColor, oklchChroma,
+  renderedRgb, revealStartColor, rgbCss, rgbHex, sameRgb, toLab,
+} from "../src/lib/perceptual-color.ts";
+import { LEGACY_KEY, PREVIOUS_RECORD_KEY, RECORD_KEY, readLegacyRecords, readPreviousRecords, readRecords, writeRecords } from "../src/lib/color-records.ts";
+
+test("swatch HEX rounds normalized RGB to six uppercase digits without changing scoring precision", () => {
+  assert.equal(rgbHex([0, .5, 1]), "#0080FF");
+  assert.equal(rgbHex(renderedRgb({h:180,s:60,l:50})), "#33CCCC");
+  assert.equal(rgbHex([0, 1 / 255, 15 / 255]), "#00010F");
+});
+
+test("score digits scroll only on their own increment and land without leading zeros", () => {
+  assert.deepEqual(scoreDigitFrame(0, 1), {current:"0", next:"1", shift:0});
+  assert.equal(scoreDigitFrame(8.6, 10).current, "");
+  assert.equal(scoreDigitFrame(8.6, 10).shift, 0);
+  assert.ok(scoreDigitFrame(8.6, 1).shift > 0);
+  assert.ok(scoreDigitFrame(9.8, 10).shift > scoreDigitFrame(9.4, 10).shift);
+  assert.equal(scoreDigitFrame(9.8, 1).next, "0");
+  assert.deepEqual([100,10,1].map(p => scoreDigitFrame(100,p).current), ["1","0","0"]);
+  assert.ok([100,10,1].every(p => scoreDigitFrame(100,p).shift === 0));
+});
+
+// Sharma, Wu & Dalal, The CIEDE2000 Color-Difference Formula: Implementation Notes.
+// https://hajim.rochester.edu/ece/sites/gsharma/ciede2000/dataNprograms/ciede2000testdata.txt
+const vectors = `50 2.6772 -79.7751 50 0 -82.7485 2.0425
+50 3.1571 -77.2803 50 0 -82.7485 2.8615
+50 2.8361 -74.0200 50 0 -82.7485 3.4412
+50 -1.3802 -84.2814 50 0 -82.7485 1.0000
+50 -1.1848 -84.8006 50 0 -82.7485 1.0000
+50 -0.9009 -85.5211 50 0 -82.7485 1.0000
+50 0 0 50 -1 2 2.3669
+50 -1 2 50 0 0 2.3669
+50 2.4900 -0.0010 50 -2.4900 0.0009 7.1792
+50 2.4900 -0.0010 50 -2.4900 0.0010 7.1792
+50 2.4900 -0.0010 50 -2.4900 0.0011 7.2195
+50 2.4900 -0.0010 50 -2.4900 0.0012 7.2195
+50 -0.0010 2.4900 50 0.0009 -2.4900 4.8045
+50 -0.0010 2.4900 50 0.0010 -2.4900 4.8045
+50 -0.0010 2.4900 50 0.0011 -2.4900 4.7461
+50 2.5000 0 50 0 -2.5000 4.3065
+50 2.5000 0 73 25 -18 27.1492
+50 2.5000 0 61 -5 29 22.8977
+50 2.5000 0 56 -27 -3 31.9030
+50 2.5000 0 58 24 15 19.4535
+50 2.5000 0 50 3.1736 0.5854 1.0000
+50 2.5000 0 50 3.2972 0 1.0000
+50 2.5000 0 50 1.8634 0.5757 1.0000
+50 2.5000 0 50 3.2592 0.3350 1.0000
+60.2574 -34.0099 36.2677 60.4626 -34.1751 39.4387 1.2644
+63.0109 -31.0961 -5.8663 62.8187 -29.7946 -4.0864 1.2630
+61.2901 3.7196 -5.3901 61.4292 2.2480 -4.9620 1.8731
+35.0831 -44.1164 3.7933 35.0232 -40.0716 1.5901 1.8645
+22.7233 20.0904 -46.6940 23.0331 14.9730 -42.5619 2.0373
+36.4612 47.8580 18.3852 36.2715 50.5065 21.2231 1.4146
+90.8027 -2.0831 1.4410 91.1528 -1.6435 0.0447 1.4441
+90.9257 -0.5406 -0.9208 88.6381 -0.8985 -0.7239 1.5381
+6.7747 -0.2908 -2.4247 5.8714 -0.0985 -2.2286 0.6377
+2.0776 0.0795 -1.1350 0.9033 -0.0636 -0.5514 0.9082`;
+
+test("the shared reveal curve rises monotonically, with steadily smaller steps and a gentle landing", () => {
+  assert.equal(scoreRevealProgress(0), 0);
+  assert.equal(scoreRevealProgress(1), 1);
+  let previous = Infinity;
+  for (let i = 1; i <= 100; i++) {
+    const step = scoreRevealProgress(i / 100) - scoreRevealProgress((i - 1) / 100);
+    assert.ok(step > 0 && step < previous);
+    previous = step;
+  }
+  assert.ok(scoreRevealProgress(.5) < .75 && previous < .00015);
+});
+
+test("34 published ΔE00 pairs (4-decimal reference precision), both directions", () => {
+  for (const [i, line] of vectors.split("\n").entries()) {
+    const row = line.split(/\s+/).map(Number);
+    for (const [a, b] of [[row.slice(0,3), row.slice(3,6)], [row.slice(3,6), row.slice(0,3)]]) {
+      const actual = deltaE00(a, b);
+      assert.ok(Math.abs(actual - row[6]) < .00005, `pair ${i + 1} : ${actual} vs ${row[6]}`);
+    }
+  }
+});
+
+test("gamma encoded sRGB → D50 Lab: black, white, half signal grey, primaries", () => {
+  for (const [rgb, reference] of [
+    [[0,0,0], [0,0,0]], [[1,1,1], [100,0,0]], [[.5,.5,.5], [53.38897,0,0]],
+    [[1,0,0], [54.2905,80.8049,69.8909]], [[0,1,0], [87.8190,-79.27496,80.99272]],
+    [[0,0,1], [29.56830,68.28736,-112.02971]],
+  ]) toLab(rgb).forEach((v, i) => assert.ok(Math.abs(v - reference[i]) < .012, `${rgb}: ${v} vs ${reference[i]}`));
+});
+
+test("perfect only for identical normalized render coordinates, no RGB byte rounding", () => {
+  const red = {h:0,s:100,l:50};
+  const same = evaluateColor("full",red,{...red,h:360});
+  assert.equal(same.distance, 0);
+  assert.equal(same.accuracy, 100);
+  assert.equal(same.exact, true);
+  assert.ok(sameRgb(renderedRgb({h:10,s:0,l:40}),renderedRgb({h:300,s:0,l:40})));
+  assert.ok(sameRgb(renderedRgb({h:10,s:24,l:100}), renderedRgb({h:230,s:97,l:100})));
+  const nearWhite = {h:30,s:80,l:99.9999};
+  const near = evaluateColor("full",{...nearWhite,l:100},nearWhite);
+  assert.equal(formatAccuracy(near.accuracy), "100");
+  assert.ok(near.accuracy < 100 && near.distance > 0 && !near.exact);
+  assert.deepEqual(near.targetRgb.map(v=>Math.round(v * 255)),near.guessRgb.map(v=>Math.round(v * 255)));
+  assert.notEqual(rgbCss(near.targetRgb),rgbCss(near.guessRgb));
+});
+
+test("target reveal starts at a third color, including neutral submissions and exact matches", () => {
+  const target = { h: 180, s: 53, l: 50 };
+  const cases = [["full", { ...target, s: 0 }], ["mono", { ...target, l: 28 }], ["saturation", { ...target, s: 0 }]];
+  for (const [mode, guess] of cases) {
+    for (const answer of [guess, target]) {
+      const result = evaluateColor(mode, target, answer);
+      const start = revealStartColor(mode, result);
+      const origin = renderedRgb(start);
+      const mid = interpolateColor(mode, start, result.target, .5);
+      assert.ok(!sameRgb(origin, result.guessRgb) && !sameRgb(origin, result.targetRgb));
+      assert.ok(!sameRgb(renderedRgb(mid), origin) && !sameRgb(renderedRgb(mid), result.targetRgb));
+      assert.deepEqual(renderedRgb(interpolateColor(mode, start, result.target, 1)), result.targetRgb);
+      if (mode === "mono") assert.equal(mid.s, 0);
+      if (mode === "saturation") assert.deepEqual([mid.h, mid.l], [target.h, target.l]);
+    }
+  }
+});
+
+test("mode isolation, fractional points, and one shared interpolation endpoint", () => {
+  const target = {h:1,s:70,l:50};
+  for (const change of [{h:15},{s:52},{l:45}]) {
+    const res = evaluateColor("full",target,{...target,...change});
+    assert.ok(res.distance > 0 && res.accuracy < 100 && !Number.isInteger(res.points));
+    assert.equal(res.points,res.accuracy);
+  }
+  const mono = evaluateColor("mono",target,{h:220,s:99,l:50});
+  assert.ok(mono.exact && mono.distance === 0);
+  assert.ok(evaluateColor("mono",target,{...target,l:51}).distance > 0);
+  const sat = evaluateColor("saturation",target,{h:280,s:70,l:80});
+  assert.ok(sat.exact && sat.distance === 0);
+  assert.ok(evaluateColor("saturation",target,{...target,s:71}).distance > 0);
+  for (const [mode,source] of [["full",{h:359,s:30,l:40}],["mono",{h:0,s:0,l:30}],["saturation",{...target,s:30}]]) {
+    const result = evaluateColor(mode,target,source);
+    assert.equal(interpolateColor(mode,result.guess,result.target,0),result.guess);
+    assert.equal(interpolateColor(mode,result.guess,result.target,1),result.target);
+    assert.equal(rgbCss(renderedRgb(interpolateColor(mode,result.guess,result.target,1))),rgbCss(result.targetRgb));
+    const mid = interpolateColor(mode,result.guess,result.target,.5);
+    if (mode === "full") assert.deepEqual(mid,{h:0,s:50,l:45});
+    if (mode === "mono") assert.deepEqual(mid,{h:0,s:0,l:40});
+    if (mode === "saturation") assert.deepEqual(mid,{h:1,s:50,l:50});
+  }
+  assert.deepEqual([79,80,90,95,100].map(a=>highestMilestone(a,false)),[0,80,90,95,95]);
+  assert.equal(highestMilestone(100,true),100);
+  assert.deepEqual([1,2,3,4,5,6].map(exposureMs),[4000,3400,2800,2200,1600,1600]);
+});
+
+test("score curves: monotone with clear distinctions between near, mid and large differences", () => {
+  for (const [mode, [near, half, far]] of Object.entries({full:[2,27,75],mono:[2,31,85],saturation:[.01,.13,.32]})) {
+    let previous = 100;
+    for (let i=1; i<=4000; i++) {
+      const accuracy = distanceToAccuracy(mode, i * far / 4000, false);
+      assert.ok(accuracy < previous && accuracy >= 0);
+      previous = accuracy;
+    }
+    const old = d => 100 * 2 ** (-((d / half) ** 1.35));
+    const score = d => distanceToAccuracy(mode,d,false);
+    assert.ok(score(near) > 85 && old(near) - score(near) > 6);
+    assert.ok(score(half) > 28 && score(half) < 30);
+    for (const d of [near / 10, near, half, far]) assert.ok(score(d) < old(d));
+    assert.ok(100 - score(near) > score(near) - score(2 * near));
+    assert.ok(distanceToAccuracy(mode,far,false) < 10);
+  }
+  for (const [mode,target,near,mid,far] of [
+    ["full",{h:220,s:60,l:50},{h:221,s:60,l:50},{h:250,s:55,l:58},{h:40,s:80,l:75}],
+    ["full",{h:12,s:68,l:55},{h:13,s:68,l:55},{h:20,s:50,l:42},{h:150,s:85,l:60}],
+    ["mono",{h:0,s:0,l:58},{h:0,s:0,l:57},{h:0,s:0,l:40},{h:0,s:0,l:2}],
+    ["saturation",{h:280,s:80,l:50},{h:280,s:79,l:50},{h:280,s:40,l:50},{h:280,s:0,l:50}],
+  ]) {
+    const [a,b,c]=[near,mid,far].map(guess=>evaluateColor(mode,target,guess).accuracy);
+    assert.ok(a>90 && a<99 && b<a && c<b && c<40, `${mode}: ${a}, ${b}, ${c}`);
+  }
+});
+
+test("compare the two chroma metrics across the playable hue and lightness ranges", () => {
+  let paths = 0, okReversals = 0, labReversals = 0;
+  const bands = [0,40,80].map(from => ({from, ok:[], lab:[]}));
+  for (let h=0; h<360; h+=3) for (let l=28; l<=72; l+=2) {
+    paths++;
+    let okBefore = 0, labBefore = 0;
+    const steps = new Map([[0,[0,0]]]);
+    for (let s=1; s<=100; s++) {
+      const rgb = renderedRgb({h,s,l});
+      const ok = oklchChroma(rgb);
+      const lab = Math.hypot(...toLab(rgb).slice(1));
+      if (ok<=okBefore) okReversals++;
+      if (lab<=labBefore) labReversals++;
+      okBefore=ok;labBefore=lab;
+      if (s%10===0) steps.set(s,[ok,lab]);
+    }
+    for (const band of bands) {
+      const a=steps.get(band.from), b=steps.get(band.from+10);
+      band.ok.push(b[0]-a[0]);
+      band.lab.push(b[1]-a[1]);
+    }
+  }
+  assert.equal(paths,2760);
+  assert.equal(okReversals,0);
+  assert.equal(labReversals,0);
+  const cv = values => {
+    const mean=values.reduce((sum,v)=>sum+v,0)/values.length;
+    return Math.sqrt(values.reduce((sum,v)=>sum+(v-mean)**2,0)/values.length)/mean;
+  };
+  for(const band of bands) {
+    const ok=cv(band.ok), lab=cv(band.lab);
+    if(band.from>0) assert.ok(ok<lab);
+    else assert.ok(Math.abs(ok-lab)<.01);
+    console.log(`Chroma ${band.from}–${band.from+10}: relative spread ${ok.toFixed(3)} OKLCH vs ${lab.toFixed(3)} CIELAB across ${paths} paths`);
+  }
+});
+
+test("old raw data remains byte-for-byte unchanged; persist only valid precise new records", () => {
+  const legacy = '{  "full": {"points":4530,"round":5} }';
+  const previous = '{ "scoring":"perceptual-v1", "modes": { "full": {"total":486.7,"completedRounds":5} } }';
+  const data = new Map([[LEGACY_KEY,legacy],[PREVIOUS_RECORD_KEY,previous],[RECORD_KEY,"{corrupt"]]);
+  Object.defineProperty(globalThis,"localStorage",{configurable:true,value:{getItem:key=>data.get(key),setItem:(key,value)=>data.set(key,value)}});
+  assert.equal(readLegacyRecords().full.points,4530);
+  assert.equal(readPreviousRecords().full.total,486.7);
+  assert.deepEqual(readRecords(),{});
+  const entry = {total:421.6552993,completedRounds:5};
+  writeRecords({full:entry});
+  writeRecords({full:{total:220,completedRounds:5},mono:{total:299.3013629,completedRounds:5}});
+  assert.deepEqual(readRecords(),{full:entry,mono:{total:299.3013629,completedRounds:5}});
+  assert.equal(data.get(LEGACY_KEY),legacy);
+  assert.equal(data.get(PREVIOUS_RECORD_KEY),previous);
+  Object.defineProperty(globalThis,"localStorage",{configurable:true,get(){throw Error("blocked");}});
+  assert.deepEqual(readRecords(),{});
+  assert.doesNotThrow(()=>writeRecords({full:entry}));
+});

@@ -1,6 +1,5 @@
 import type { RouteObject } from "react-router";
 import App from "./App";
-import Admin from "./pages/Admin";
 import Home from "./pages/Home";
 
 // Every page of the app is listed here, and only here. main.tsx builds the router from this
@@ -12,7 +11,11 @@ export const routes: RouteObject[] = [
   {
     element: <App />,
     children: [
-      { path: "/admin", element: <Admin />, handle: { owner: true } },
+      { index: true, element: <Home /> },
+      ...(import.meta.env.MODE === "github-pages" ? [] : [{
+        path: "/admin", handle: { owner: true },
+        lazy: async () => ({ Component: (await import("./pages/Admin")).default }),
+      }]),
       { path: "*", element: <Home /> },
     ],
   },

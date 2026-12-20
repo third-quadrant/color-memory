@@ -2,6 +2,7 @@ node_modules
 dist
 .wrangler
 .baze
+.baze-files/
 .dev.vars
 .env
 .env.*
