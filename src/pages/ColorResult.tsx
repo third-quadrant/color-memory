@@ -1,6 +1,8 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ColorAudio } from "../lib/color-audio";
-import { ROUND_COUNT, TIMING, formatAccuracy, type ModeId } from "../lib/color-game";
+import ColorDetails, { ColorGauges } from "./ColorDetails";
+import { ROUND_COUNT, TIMING, formatAccuracy, formatPoints, type ModeId } from "../lib/color-game";
+import { illusionSurround } from "../lib/color-illusion";
 import { playTimeline, scoreDigitFrame, scoreRevealProgress } from "../lib/color-motion";
 import { highestMilestone, interpolateColor, renderedRgb, revealStartColor, rgbCss, rgbHex, swatchCodeInk, type evaluateColor, type RGB } from "../lib/perceptual-color";
 
@@ -26,8 +28,72 @@ function ColorCode({ name, rgb }: { name: string; rgb: RGB }) {
   return <div className="cm-color-code" style={{ color: swatchCodeInk(rgb) }}><span>{name}</span><code>{rgbHex(rgb)}</code></div>;
 }
 
-export default function ColorResult({ result, mode, round, reduced, audio, soundControl, onComplete, onContinue }: {
-  result: Result; mode: ModeId; round: number; reduced: boolean; audio: ColorAudio; soundControl: ReactNode;
+function ComparedSwatch({ rgb, kind, children }: { rgb: RGB; kind: "target" | "guess"; children?: ReactNode }) {
+  return <div className="cm-target-sample"><Swatch rgb={rgb} kind={kind} />{children}</div>;
+}
+
+function BackgroundPlates({ result, round }: { result: Result; round: number }) {
+  const backgrounds = [
+    { phase: "memory", label: "기억할 때" },
+    { phase: "reproduce", label: "맞출 때" },
+  ] as const;
+  const colors = [
+    { label: "목표색", rgb: result.targetRgb },
+    { label: "내가 고른 색", rgb: result.guessRgb },
+  ];
+  return (
+    <div className="cm-background-grid">
+        {backgrounds.map(({ phase, label }) => (
+          <div key={phase}>
+            <p className="cm-background-label">{label}</p>
+            <div className="cm-background-plate" data-background-phase={phase} style={{ backgroundColor: illusionSurround(round, phase) }}>
+              {colors.map(({ label: colorLabel, rgb }) => (
+                <div key={colorLabel} className="cm-background-chip" style={{ backgroundColor: rgbCss(rgb), color: swatchCodeInk(rgb) }}>{colorLabel}</div>
+              ))}
+            </div>
+          </div>
+        ))}
+    </div>
+  );
+}
+
+function BackgroundComparison({ result, round }: { result: Result; round: number }) {
+  return (
+    <details className="cm-color-details cm-background-details">
+      <summary>배경 비교<span aria-hidden="true" /></summary>
+      <p>같은 색을 두 배경에 나란히 놓았어요.</p>
+      <BackgroundPlates result={result} round={round} />
+    </details>
+  );
+}
+
+export function RoundRecaps({ results, mode, illusion }: { results: readonly Result[]; mode: ModeId; illusion: boolean }) {
+  return (
+    <section className="cm-round-recaps" aria-labelledby="round-recaps-title">
+      <h2 id="round-recaps-title">라운드별 결과</h2>
+      {results.map((result, index) => (
+        <details className="cm-round-recap" key={index}>
+          <summary>
+            <span>{index + 1}라운드</span>
+            <span className="cm-round-recap-score">{formatPoints(result.points)}점</span>
+            <i aria-hidden="true" />
+          </summary>
+          <div className="cm-round-recap-body">
+            <div className="cm-comparison">
+              <ComparedSwatch kind="target" rgb={result.targetRgb}><ColorCode name="목표색" rgb={result.targetRgb} /></ComparedSwatch>
+              <ComparedSwatch kind="guess" rgb={result.guessRgb}><ColorCode name="내가 고른 색" rgb={result.guessRgb} /></ComparedSwatch>
+            </div>
+            <ColorGauges target={result.target} guess={result.guess} mode={mode} heading="h3" />
+            {illusion && <section className="cm-round-recap-background"><h3>배경 비교</h3><BackgroundPlates result={result} round={index + 1} /></section>}
+          </div>
+        </details>
+      ))}
+    </section>
+  );
+}
+
+export default function ColorResult({ result, mode, round, illusion, reduced, audio, soundControl, onComplete, onContinue }: {
+  result: Result; mode: ModeId; round: number; illusion: boolean; reduced: boolean; audio: ColorAudio; soundControl: ReactNode;
   onComplete: () => void; onContinue: () => void;
 }) {
   const [frame, setFrame] = useState(FIRST_FRAME);
@@ -103,16 +169,16 @@ export default function ColorResult({ result, mode, round, reduced, audio, sound
         </div>
       </div>
       <div className="cm-comparison">
-        <div className="cm-target-sample">
-          <Swatch rgb={targetRgb} kind="target" />
+        <ComparedSwatch rgb={targetRgb} kind="target">
           {locked && tier === 100 && !skipped && <span className="cm-perfect-wave" data-milestone="100" aria-hidden="true" />}
           {locked && <ColorCode name="목표색" rgb={result.targetRgb} />}
-        </div>
-        <div className="cm-target-sample">
-          <Swatch rgb={result.guessRgb} kind="guess" />
+        </ComparedSwatch>
+        <ComparedSwatch rgb={result.guessRgb} kind="guess">
           {locked && <ColorCode name="내가 고른 색" rgb={result.guessRgb} />}
-        </div>
+        </ComparedSwatch>
       </div>
+      {stage === "complete" && illusion && <BackgroundComparison result={result} round={round} />}
+      {stage === "complete" && <ColorDetails target={result.target} guess={result.guess} mode={mode} />}
       <div className="cm-result-actions">
         {soundControl}
         {stage === "complete" && <button className="cm-action" onClick={onContinue}>{round < ROUND_COUNT ? "다음 라운드" : "최종 결과"}</button>}

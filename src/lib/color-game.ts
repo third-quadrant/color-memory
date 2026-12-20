@@ -4,7 +4,7 @@ export type Hsl = Record<Channel, number>;
 
 export const MODES = [
   { id: "full", name: "FULL COLOR", description: "색조, 채도, 명도", channels: ["h", "s", "l"] },
-  { id: "mono", name: "MONOCHROME", description: "명도만", channels: ["l"] },
+  { id: "mono", name: "MONOCHROME", description: "색조·채도는 고정, 명도만 조절", channels: ["l"] },
   { id: "saturation", name: "SATURATION", description: "채도만", channels: ["s"] },
 ] as const satisfies ReadonlyArray<{ id: ModeId; name: string; description: string; channels: readonly Channel[] }>;
 
@@ -19,12 +19,15 @@ export const ROUND_COUNT = 5;
 export const MAX_TOTAL = ROUND_COUNT * 100;
 export const exposureMs = (round: number) => Math.max(TIMING.minimumMs, TIMING.startMs - (round - 1) * TIMING.decrementMs);
 
-const randomInt = (min: number, max: number) => min + Math.floor(Math.random() * (max - min + 1));
-
-export function makeTarget(mode: ModeId, previous?: Hsl): Hsl {
+export function makeTarget(mode: ModeId, previous?: Hsl, random: () => number = Math.random): Hsl {
+  const randomInt = (min: number, max: number) => min + Math.floor(random() * (max - min + 1));
   if (mode === "mono") {
     const l = randomInt(12, 88);
-    return { h: 0, s: 0, l: previous && Math.abs(previous.l - l) < 10 ? 12 + ((l - 12 + 30) % 77) : l };
+    return {
+      h: previous ? (previous.h + randomInt(45, 315)) % 360 : randomInt(0, 359),
+      s: randomInt(35, 75),
+      l: previous && Math.abs(previous.l - l) < 10 ? 12 + ((l - 12 + 30) % 77) : l,
+    };
   }
 
   return {
@@ -35,12 +38,20 @@ export function makeTarget(mode: ModeId, previous?: Hsl): Hsl {
 }
 
 export function initialGuess(mode: ModeId, target: Hsl): Hsl {
-  if (mode === "mono") return { h: 0, s: 0, l: 50 };
+  if (mode === "mono") return { ...target, l: 50 };
   if (mode === "saturation") return { h: target.h, s: 50, l: target.l };
   return { h: 0, s: 50, l: 50 };
 }
 
 const colorCss = ({ h, s, l }: Hsl) => `hsl(${h} ${s}% ${l}%)`;
+
+export function channelDifferencePercent(channel: Channel, target: number, guess: number) {
+  const difference = guess - target;
+  if (channel !== "h") return difference;
+  // Use the shorter arc through 0° and keep the sign at exactly half a turn.
+  const arc = difference > 180 ? difference - 360 : difference < -180 ? difference + 360 : difference;
+  return (arc / 360) * 100;
+}
 
 export function sliderTrack(channel: Channel, color: Hsl) {
   if (channel === "h") {

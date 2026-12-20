@@ -1,17 +1,61 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { exposureMs, formatAccuracy } from "../src/lib/color-game.ts";
+import { channelDifferencePercent, exposureMs, formatAccuracy, initialGuess, makeTarget } from "../src/lib/color-game.ts";
+import { dailyDay, dailyLink, dailyPalette, parseDaily } from "../src/lib/color-daily.ts";
+import { illusionSurround, readVariant, saveVariant } from "../src/lib/color-illusion.ts";
 import { scoreDigitFrame, scoreRevealProgress } from "../src/lib/color-motion.ts";
 import {
   deltaE00, distanceToAccuracy, evaluateColor, highestMilestone, interpolateColor, oklchChroma,
   renderedRgb, revealStartColor, rgbCss, rgbHex, sameRgb, toLab,
 } from "../src/lib/perceptual-color.ts";
-import { LEGACY_KEY, PREVIOUS_RECORD_KEY, RECORD_KEY, readLegacyRecords, readPreviousRecords, readRecords, writeRecords } from "../src/lib/color-records.ts";
+import { LEGACY_KEY, PREVIOUS_RECORD_KEY, RECORD_KEY, readGameRecords, readLegacyRecords, readPreviousRecords, readRecords, writeGameRecord, writeRecords } from "../src/lib/color-records.ts";
 
 test("swatch HEX rounds normalized RGB to six uppercase digits without changing scoring precision", () => {
   assert.equal(rgbHex([0, .5, 1]), "#0080FF");
   assert.equal(rgbHex(renderedRgb({h:180,s:60,l:50})), "#33CCCC");
   assert.equal(rgbHex([0, 1 / 255, 15 / 255]), "#00010F");
+});
+
+test("the daily puzzle changes at Seoul midnight and keeps its version-one colors", () => {
+  assert.equal(dailyDay(new Date("2026-12-20T14:59:59.999Z")), "2026-12-20");
+  assert.equal(dailyDay(new Date("2026-12-20T15:00:00.000Z")), "2026-12-21");
+  const day = "2026-12-20";
+  assert.deepEqual(dailyPalette(day), [
+    { h: 90, s: 83, l: 45 }, { h: 276, s: 36, l: 44 }, { h: 176, s: 44, l: 43 },
+    { h: 295, s: 46, l: 47 }, { h: 181, s: 93, l: 52 },
+  ]);
+  assert.notDeepEqual(dailyPalette(day), dailyPalette("2026-12-21"));
+});
+
+test("daily invitations preserve subpaths and ignore old score parameters", () => {
+  const url = new URL(dailyLink("https://example.com/color-memory/?score=41235#game", "2028-02-29"));
+  assert.equal(url.pathname, "/color-memory/");
+  assert.equal(url.hash, "");
+  assert.equal(url.searchParams.has("score"), false);
+  assert.deepEqual(parseDaily(url.search), { day: "2028-02-29" });
+  assert.deepEqual(parseDaily("?daily=1&day=2028-02-29&score=41235"), { day: "2028-02-29" });
+  assert.equal(parseDaily("?daily=1&day=2027-02-29"), undefined);
+  assert.equal(parseDaily("?daily=2&day=2028-02-29"), undefined);
+});
+
+test("monochrome targets and guesses keep the same tint while grading only Lab lightness", () => {
+  const target = makeTarget("mono", undefined, () => .4);
+  const guess = { ...initialGuess("mono", target), l: 65 };
+  assert.ok(target.s > 0);
+  assert.deepEqual(guess, { ...target, l: 65 });
+  const result = evaluateColor("mono", target, { ...guess, h: 180, s: 0 });
+  assert.deepEqual(result.guess, guess);
+  assert.deepEqual(result.guessRgb, renderedRgb(guess));
+  assert.equal(result.distance, Math.abs(toLab(renderedRgb(target))[0] - toLab(renderedRgb(guess))[0]));
+});
+
+test("round details preserve the sign of each slider difference and take the short hue arc", () => {
+  assert.equal(channelDifferencePercent("h", 350, 8), 5);
+  assert.equal(channelDifferencePercent("h", 8, 350), -5);
+  assert.equal(channelDifferencePercent("h", 0, 180), 50);
+  assert.equal(channelDifferencePercent("l", 61, 44), -17);
+  assert.equal(channelDifferencePercent("s", 70, 92), 22);
+  assert.equal(channelDifferencePercent("s", 50, 50), 0);
 });
 
 test("score digits scroll only on their own increment and land without leading zeros", () => {
@@ -120,7 +164,7 @@ test("target reveal starts at a third color, including neutral submissions and e
       assert.ok(!sameRgb(origin, result.guessRgb) && !sameRgb(origin, result.targetRgb));
       assert.ok(!sameRgb(renderedRgb(mid), origin) && !sameRgb(renderedRgb(mid), result.targetRgb));
       assert.deepEqual(renderedRgb(interpolateColor(mode, start, result.target, 1)), result.targetRgb);
-      if (mode === "mono") assert.equal(mid.s, 0);
+      if (mode === "mono") assert.deepEqual([mid.h, mid.s], [target.h, target.s]);
       if (mode === "saturation") assert.deepEqual([mid.h, mid.l], [target.h, target.l]);
     }
   }
@@ -146,7 +190,7 @@ test("mode isolation, fractional points, and one shared interpolation endpoint",
     assert.equal(rgbCss(renderedRgb(interpolateColor(mode,result.guess,result.target,1))),rgbCss(result.targetRgb));
     const mid = interpolateColor(mode,result.guess,result.target,.5);
     if (mode === "full") assert.deepEqual(mid,{h:0,s:50,l:45});
-    if (mode === "mono") assert.deepEqual(mid,{h:0,s:0,l:40});
+    if (mode === "mono") assert.deepEqual(mid,{h:1,s:70,l:40});
     if (mode === "saturation") assert.deepEqual(mid,{h:1,s:50,l:50});
   }
   assert.deepEqual([79,80,90,95,100].map(a=>highestMilestone(a,false)),[0,80,90,95,95]);
@@ -235,4 +279,24 @@ test("old raw data remains byte-for-byte unchanged; persist only valid precise n
   Object.defineProperty(globalThis,"localStorage",{configurable:true,get(){throw Error("blocked");}});
   assert.deepEqual(readRecords(),{});
   assert.doesNotThrow(()=>writeRecords({full:entry}));
+});
+
+test("illusion and colored monochrome records don't change the older record bucket", () => {
+  const old = JSON.stringify({ scoring: "perceptual-v2", modes: { full: {total: 303, completedRounds: 5}, mono: {total: 482, completedRounds: 5} } });
+  const data = new Map([[RECORD_KEY, old]]);
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {getItem: key => data.get(key), setItem: (key, value) => data.set(key, value)} });
+  assert.equal(readVariant(), "standard");
+  saveVariant("illusion");
+  assert.equal(readVariant(), "illusion");
+  for (let round = 1; round <= 5; round++) assert.notEqual(illusionSurround(round, "memory"), illusionSurround(round, "reproduce"));
+  assert.equal(readGameRecords("standard").mono, undefined);
+  writeGameRecord("standard", "mono", 208);
+  writeGameRecord("illusion", "mono", 349);
+  writeGameRecord("illusion", "mono", 200);
+  writeGameRecord("illusion", "full", 238);
+  assert.equal(readGameRecords("standard").full.total, 303);
+  assert.equal(readGameRecords("standard").mono.total, 208);
+  assert.equal(readGameRecords("illusion").mono.total, 349);
+  assert.equal(readGameRecords("illusion").full.total, 238);
+  assert.equal(data.get(RECORD_KEY), old);
 });
