@@ -84,12 +84,9 @@
 .cm-mast-name { font-family: var(--cm-serif); font-weight: 400; font-size: 15px; }
 .cm-mast > div { display: flex; gap: clamp(12px, 3vw, 32px); color: var(--cm-muted); font-size: 12px; }
 .cm-mast > div > span:last-child { color: var(--cm-ink); }
-.cm-motion-control { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; justify-content: end; margin-block-start: 8px; color: var(--cm-muted); font-size: 13px; }
-.cm-motion-control button { min-block-size: 44px; color: var(--cm-ink); text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
 .cm-preferences { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: end; gap: 0 18px; margin-block-start: 8px; }
-.cm-preferences .cm-motion-control { margin-block-start: 0; }
-.cm-sound-toggle { min-block-size: 44px; padding-inline: 2px; color: var(--cm-muted); font-size: 13px; cursor: pointer; }
-.cm-sound-toggle span { margin-inline-start: .25em; color: var(--cm-ink); text-decoration: underline; text-underline-offset: 3px; }
+.cm-preference-toggle { min-block-size: 44px; padding-inline: 2px; color: var(--cm-muted); font-size: 13px; cursor: pointer; }
+.cm-preference-toggle span { margin-inline-start: .25em; color: var(--cm-ink); text-decoration: underline; text-underline-offset: 3px; }
 .cm-mast-spacer { padding-block-end: 1lh; }
 .cm-stage-head { --cm-timer-size: clamp(54px, 12vw, 144px); display: flex; align-items: end; justify-content: space-between; gap: 6px 20px; min-block-size: calc(var(--cm-timer-size) * .9 + 48px); padding-block: 28px 20px; }
 .cm-stage-head h1 { font-size: clamp(29px, 5.2vw, 70px); }

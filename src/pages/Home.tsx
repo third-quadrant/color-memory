@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type CSSProperties } from "react";
 import { ColorAudio, readSoundEnabled, saveSoundEnabled } from "../lib/color-audio";
 import {
   CHANNELS, MAX_TOTAL, MODES, ROUND_COUNT, TIMING, exposureMs, formatPoints,
   initialGuess, makeTarget, sliderTrack, type Channel, type Hsl, type ModeId,
 } from "../lib/color-game";
-import { playScreenMotion, playTimeline, readMotionOverride, saveMotionOverride, systemReducesMotion, watchMotionPreference } from "../lib/color-motion";
+import { playScreenMotion, playTimeline, readMotionEnabled, saveMotionEnabled } from "../lib/color-motion";
 import { readLegacyRecords, readRecords, writeRecords, type LegacyRecords, type Records } from "../lib/color-records";
 import { evaluateColor, renderedRgb } from "../lib/perceptual-color";
 import ColorResult, { Swatch, type Result } from "./ColorResult";
@@ -103,12 +103,11 @@ export default function Home() {
   const [{ current: state, incoming, entering }, dispatch] = useReducer(screenReducer, undefined, init);
   const mode = MODES.find(item => item.id === state.mode)!;
   const phase = state.phase;
-  const systemReduced = useSyncExternalStore(watchMotionPreference, systemReducesMotion);
-  const [motionOverride, setMotionOverride] = useState(readMotionOverride);
+  const [motionEnabled, setMotionEnabled] = useState(readMotionEnabled);
   const [soundEnabled, setSoundEnabled] = useState(readSoundEnabled);
   const [audio] = useState(() => new ColorAudio());
   useEffect(() => () => audio.close(), [audio]);
-  const reduced = systemReduced && !motionOverride;
+  const reduced = !motionEnabled;
   const main = useRef<HTMLElement>(null);
   const screenElement = useRef<HTMLDivElement>(null);
   const lastPhase = useRef(phase);
@@ -138,22 +137,17 @@ export default function Home() {
   useEffect(() => { if (shouldSave) writeRecords(state.records); }, [shouldSave, state.records]);
   const best = state.records[state.mode];
   const legacy = state.legacy[state.mode];
-  const soundControl = <button className="cm-sound-toggle" type="button" aria-pressed={soundEnabled} onClick={() => {
+  const soundControl = <button className="cm-preference-toggle" type="button" aria-pressed={soundEnabled} onClick={() => {
     const next = !soundEnabled;
     audio.setEnabled(next);
     saveSoundEnabled(next);
     setSoundEnabled(next);
   }}>효과음 <span aria-hidden="true">{soundEnabled ? "켜짐" : "꺼짐"}</span></button>;
-  const motionControl = (systemReduced || motionOverride) && (
-    <div className="cm-motion-control">
-      <span>{reduced ? "기기 설정에 따라 연출을 생략해요." : "이 게임에서 연출을 켰어요."}</span>
-      <button type="button" onClick={() => {
-        const next = !motionOverride;
-        saveMotionOverride(next);
-        setMotionOverride(next);
-      }}>{reduced ? "연출 켜기" : "기기 설정 따르기"}</button>
-    </div>
-  );
+  const motionControl = <button className="cm-preference-toggle" type="button" aria-pressed={motionEnabled} onClick={() => {
+    const next = !motionEnabled;
+    saveMotionEnabled(next);
+    setMotionEnabled(next);
+  }}>연출 <span aria-hidden="true">{motionEnabled ? "켜짐" : "꺼짐"}</span></button>;
 
   return (
     <div className="cm-app" data-effects={reduced ? "off" : "on"}>
