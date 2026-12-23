@@ -1,5 +1,5 @@
 import { HSL, Lab, OKLCH, deltaE2000, sRGB, to, type Coords } from "colorjs.io/fn";
-import type { Hsl, ModeId } from "./color-game";
+import type { Hsl, ModeId } from "./color-game.ts";
 
 // Gamma-encoded sRGB. The same normalized coordinates feed CSS, Lab/OKLCH, and equality.
 export type RGB = readonly [number, number, number];

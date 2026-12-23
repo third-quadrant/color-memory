@@ -1,3 +1,4 @@
+import { ITEM_IDS, itemEffect, offerSize, rollItems } from "../src/lib/color-items.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { channelDifferencePercent, exposureMs, formatAccuracy, initialGuess, makeTarget } from "../src/lib/color-game.ts";
@@ -8,6 +9,8 @@ import {
   deltaE00, distanceToAccuracy, evaluateColor, highestMilestone, interpolateColor, oklchChroma,
   renderedRgb, revealStartColor, rgbCss, rgbHex, sameRgb, toLab,
 } from "../src/lib/perceptual-color.ts";
+import { itemOffers, readSurvivalRecords, shownAccuracy, survivalExposureMs, survivalRounds, survivalScore, survivalThreshold, survives, writeSurvivalRecord } from "../src/lib/color-survival.ts";
+import { boardId, cleanNickname, gradeRun, parseBoard, rankableDay } from "../src/lib/color-ranking.ts";
 import { LEGACY_KEY, PREVIOUS_RECORD_KEY, RECORD_KEY, readGameRecords, readLegacyRecords, readPreviousRecords, readRecords, writeGameRecord, writeRecords } from "../src/lib/color-records.ts";
 
 test("swatch HEX rounds normalized RGB to six uppercase digits without changing scoring precision", () => {
@@ -299,4 +302,118 @@ test("illusion and colored monochrome records don't change the older record buck
   assert.equal(readGameRecords("illusion").mono.total, 349);
   assert.equal(readGameRecords("illusion").full.total, 238);
   assert.equal(data.get(RECORD_KEY), old);
+});
+
+const graded = accuracy => ({ exact: false, accuracy });
+test("survival judges the displayed score and climbs faster after three strong rounds", () => {
+  for (let level = 1; level < 40; level++) {
+    assert.ok(survivalThreshold(level + 1) >= survivalThreshold(level));
+    assert.ok(survivalExposureMs(level + 1) <= survivalExposureMs(level));
+  }
+  assert.deepEqual([survivalThreshold(1), survivalThreshold(40), survivalExposureMs(1), survivalExposureMs(40)], [40, 95, 4000, 500]);
+  assert.equal(shownAccuracy(graded(99.9)), 99);
+  const [first] = survivalRounds([]);
+  assert.equal(survives(graded(39.5), first), true);
+  assert.equal(survives(graded(39.49), first), false);
+  const levels = values => survivalRounds(values.map(graded)).map(round => round.level);
+  assert.deepEqual(levels([69, 80, 80, 80]), [1, 2, 3, 4, 7]);
+  assert.deepEqual(levels([70, 75, 72, 71, 60]), [1, 2, 3, 5, 7, 8]);
+  assert.deepEqual(levels([95, 95, 95]), [1, 2, 3, 7]);
+});
+
+test("survival points reward reaching the same difficulty equally, and losing rounds earn nothing", () => {
+  assert.deepEqual(survivalScore([80, 80, 80, 80, 50].map(graded)), { points: 80 * 6, rounds: 4 });
+  // Six levels each: four quick rounds against six slow ones at a lower accuracy.
+  assert.deepEqual(survivalScore([69, 69, 69, 69, 69, 69, 0].map(graded)), { points: 69 * 6, rounds: 6 });
+});
+
+test("survival keeps the best points in its own bucket", () => {
+  const data = new Map([[RECORD_KEY, "untouched"], ["color-memory.records.survival.v1", '{"standard":{"full":12}}']]);
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value)} });
+  assert.deepEqual(readSurvivalRecords(), { standard: {}, illusion: {} });
+  writeSurvivalRecord("standard", "full", { points: 700, rounds: 7 });
+  writeSurvivalRecord("standard", "full", { points: 650, rounds: 9 });
+  writeSurvivalRecord("illusion", "mono", { points: 400, rounds: 4 });
+  assert.deepEqual(readSurvivalRecords(), { standard: { full: { points: 700, rounds: 7 } }, illusion: { mono: { points: 400, rounds: 4 } } });
+  assert.equal(data.get(RECORD_KEY), "untouched");
+});
+
+test("ranking regrades submitted colors and rejects edited or unfinished runs", () => {
+  const target = { h: 200, s: 60, l: 50 }, miss = { h: 20, s: 0, l: 100 };
+  const board = { kind: "survival", mode: "full", variant: "standard" };
+  const hit = { target, guess: target };
+  assert.deepEqual(gradeRun(board, [hit, hit, { target, guess: miss }]), { points: 200, rounds: 2 });
+  assert.equal(gradeRun(board, [hit, hit]), undefined);
+  assert.equal(gradeRun(board, [{ target, guess: miss }, hit]), undefined);
+  assert.equal(gradeRun(board, [{ target: { ...target, l: 99 }, guess: target }, { target, guess: miss }]), undefined);
+  const daily = { kind: "daily", day: "2026-12-24" };
+  const moves = dailyPalette(daily.day).map(color => ({ target: color, guess: color }));
+  assert.deepEqual(gradeRun(daily, moves), { points: 500, rounds: 5 });
+  assert.equal(gradeRun(daily, [...moves.slice(1), moves[0]]), undefined);
+  assert.equal(rankableDay("2026-12-23", Date.parse("2026-12-23T15:59:00Z")), true);
+  assert.equal(rankableDay("2026-12-23", Date.parse("2026-12-23T16:01:00Z")), false);
+  assert.equal(cleanNickname("  김  민지 "), "김 민지");
+  for (const name of ["김", "가나다라마바사아자차카", "<b>", "민지\u200b", 3]) assert.equal(cleanNickname(name), undefined);
+});
+
+test("items change only the rounds they were used in", () => {
+  const withItem = (accuracy, item) => ({ exact: false, accuracy, item });
+  assert.deepEqual(survivalScore([90, 90].map(graded).concat(withItem(90, "gilding"), withItem(10, "overpaint"), withItem(99, "blank"), graded(5))), { points: 90 * 4, rounds: 3 });
+  assert.deepEqual(survivalScore([withItem(20, "gilding")]), { points: 0, rounds: 0 });
+  const rounds = survivalRounds([graded(95), graded(95), graded(95), withItem(0, "blank"), graded(95)]);
+  assert.deepEqual(rounds.map(round => round.step), [1, 1, 1, 4, 1, 4]);
+  assert.equal(survivalRounds([withItem(90, "exposure")])[1].exposureMs, survivalExposureMs(2) * 2);
+  assert.deepEqual([79, 80, 94, 95, 100].map(offerSize), [0, 1, 1, 2, 2]);
+});
+
+test("item rolls and hints stay honest in every mode", () => {
+  const seen = new Set();
+  for (let index = 0; index < 3000; index++) {
+    const [a, b] = rollItems("full");
+    assert.notEqual(a, b);
+    seen.add(a);
+    assert.ok(!rollItems("mono").includes("sample") && !rollItems("saturation").includes("sample"));
+    const target = { h: index % 360, s: index % 101, l: (index * 7) % 101 };
+    const range = itemEffect("outline", { mode: "full", target, guess: target, accuracy: 0, rolls: [Math.random(), Math.random()] });
+    assert.ok(range.from >= 0 && range.from <= target[range.channel] && target[range.channel] <= range.to && range.to <= (range.channel === "h" ? 359 : 100));
+  }
+  assert.equal(seen.size, ITEM_IDS.length);
+  const base = { target: { h: 350, s: 20, l: 50 }, guess: { h: 10, s: 60, l: 50 }, accuracy: 0, rolls: [0, 0] };
+  assert.deepEqual(itemEffect("vanishing", { mode: "full", ...base }).directions, { h: -1, s: -1, l: 0 });
+  assert.equal(itemEffect("outline", { mode: "mono", ...base }).channel, "l");
+  assert.equal(itemEffect("outline", { mode: "saturation", ...base }).channel, "s");
+});
+
+test("item runs are ranked apart and need items that were earned", () => {
+  const target = { h: 200, s: 60, l: 50 }, hit = { target, guess: target }, miss = { target, guess: { h: 20, s: 0, l: 100 } };
+  const plain = { kind: "survival", mode: "full", variant: "standard" }, items = { ...plain, items: true };
+  assert.deepEqual(gradeRun(items, [hit, { ...hit, item: "gilding" }, miss]), { points: 300, rounds: 2 });
+  assert.deepEqual(gradeRun(items, [hit, { ...miss, item: "overpaint" }, miss]), { points: 100, rounds: 1 });
+  assert.equal(gradeRun(plain, [hit, { ...hit, item: "gilding" }, miss]), undefined);
+  assert.equal(gradeRun(items, [{ ...hit, item: "gilding" }, miss]), undefined);
+  assert.equal(gradeRun(items, [hit, { ...miss, item: "overpaint" }, { ...miss, item: "blank" }, miss]), undefined);
+  assert.equal(gradeRun(items, [hit, { ...hit, item: "nope" }, miss]), undefined);
+  assert.equal(gradeRun({ ...items, mode: "mono" }, [hit, { ...hit, item: "sample" }, miss]), undefined);
+  assert.equal(boardId(parseBoard("survival:full:standard:items")), "survival:full:standard:items");
+  assert.equal(boardId(parseBoard("survival:full:standard")), "survival:full:standard");
+  assert.equal(parseBoard("survival:full:standard:other"), undefined);
+});
+
+test("item records never touch plain survival records", () => {
+  const data = new Map();
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) } });
+  writeSurvivalRecord("standard", "full", { points: 900, rounds: 5 }, true);
+  assert.deepEqual(readSurvivalRecords(), { standard: {}, illusion: {} });
+  assert.equal(readSurvivalRecords(true).standard.full.points, 900);
+});
+
+test("full color pays an item once 200 points build up without one", () => {
+  const offers = (mode, scores) => itemOffers(mode, scores.map(score => typeof score === "number" ? graded(score) : { exact: false, ...score }));
+  assert.deepEqual(offers("full", [65, 65, 65, 65]), [0, 0, 0, 1]);
+  assert.deepEqual(offers("full", [66, 67, 67, 66]), [0, 0, 1, 0]);
+  assert.deepEqual(offers("mono", [66, 67, 67, 66]), [0, 0, 0, 0]);
+  assert.deepEqual(offers("full", [66, 80, 67, 67, 67]), [0, 1, 0, 0, 1]);
+  assert.deepEqual(offers("full", [75, 95, 75, 75, 75]), [0, 2, 0, 1, 0]);
+  assert.deepEqual(offers("full", [66, 67, { accuracy: 99, item: "blank" }, 67]), [0, 0, 0, 1]);
+  assert.deepEqual(offers("full", [66, 67, 67, 10]), [0, 0, 1, 0]);
 });

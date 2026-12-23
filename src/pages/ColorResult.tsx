@@ -1,16 +1,23 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ColorAudio } from "../lib/color-audio";
+import { ItemIcon } from "./ColorItems";
 import ColorDetails, { ColorGauges } from "./ColorDetails";
 import { ROUND_COUNT, TIMING, formatAccuracy, formatPoints, type ModeId } from "../lib/color-game";
 import { illusionSurround } from "../lib/color-illusion";
+import { ITEMS, type ItemId } from "../lib/color-items";
+import { pointMultiplier, roundPoints, shownAccuracy, survivalRounds, survives, type SurvivalRound } from "../lib/color-survival";
 import { playTimeline, scoreDigitFrame, scoreRevealProgress } from "../lib/color-motion";
 import { highestMilestone, interpolateColor, renderedRgb, revealStartColor, rgbCss, rgbHex, swatchCodeInk, type evaluateColor, type RGB } from "../lib/perceptual-color";
 
-export type Result = ReturnType<typeof evaluateColor>;
+export type Result = ReturnType<typeof evaluateColor> & { item?: ItemId };
 
 export const Swatch = memo(function Swatch({ rgb, kind }: { rgb: RGB; kind: "target" | "guess" }) {
   return <div className="cm-swatch" data-swatch={kind} role="img" aria-label={kind === "target" ? "목표색" : "내 색"} style={{ backgroundColor: rgbCss(rgb) }} />;
 });
+
+export function LiveScore({ title, points }: { title: string; points: number }) {
+  return <div className="cm-mast-title"><span className="cm-mast-name">{title}</span><span className="cm-live-score" data-live-score>{formatPoints(points)}점</span></div>;
+}
 
 type Frame = { score: number; comparison: number; stage: "count" | "settle" | "complete"; skipped?: boolean };
 const FIRST_FRAME: Frame = { score: 0, comparison: 0, stage: "count" };
@@ -67,15 +74,16 @@ function BackgroundComparison({ result, round }: { result: Result; round: number
   );
 }
 
-export function RoundRecaps({ results, mode, illusion }: { results: readonly Result[]; mode: ModeId; illusion: boolean }) {
+export function RoundRecaps({ results, mode, illusion, survival }: { results: readonly Result[]; mode: ModeId; illusion: boolean; survival: boolean }) {
+  const rounds = survival ? survivalRounds(results) : undefined;
   return (
     <section className="cm-round-recaps" aria-labelledby="round-recaps-title">
       <h2 id="round-recaps-title">라운드별 결과</h2>
       {results.map((result, index) => (
         <details className="cm-round-recap" key={index}>
           <summary>
-            <span>{index + 1}라운드</span>
-            <span className="cm-round-recap-score">{formatPoints(result.points)}점</span>
+            <span className="cm-round-recap-name">{index + 1}라운드{result.item && <span className="cm-round-recap-item"><ItemIcon id={result.item} />{ITEMS[result.item].name}</span>}</span>
+            <span className="cm-round-recap-score">{result.item === "blank" ? "건너뜀" : rounds ? `${shownAccuracy(result)} · 기준 ${rounds[index]!.threshold} · +${formatPoints(roundPoints(result, rounds[index]!))}점` : `${formatPoints(result.points)}점`}</span>
             <i aria-hidden="true" />
           </summary>
           <div className="cm-round-recap-body">
@@ -92,8 +100,8 @@ export function RoundRecaps({ results, mode, illusion }: { results: readonly Res
   );
 }
 
-export default function ColorResult({ result, mode, round, illusion, reduced, audio, soundControl, onComplete, onContinue }: {
-  result: Result; mode: ModeId; round: number; illusion: boolean; reduced: boolean; audio: ColorAudio; soundControl: ReactNode;
+export default function ColorResult({ title, earned, result, mode, round, illusion, survival, reduced, audio, soundControl, reward, blocked, onComplete, onContinue }: {
+  title: string; earned: number; result: Result; mode: ModeId; round: number; illusion: boolean; survival?: SurvivalRound; reduced: boolean; audio: ColorAudio; soundControl: ReactNode; reward?: ReactNode; blocked?: boolean;
   onComplete: () => void; onContinue: () => void;
 }) {
   const [frame, setFrame] = useState(FIRST_FRAME);
@@ -101,8 +109,9 @@ export default function ColorResult({ result, mode, round, illusion, reduced, au
   const announced = useRef(false);
   const origin = useMemo(() => revealStartColor(mode, result), [mode, result]);
   const { score, stage, skipped, comparison } = frame;
-  const final = result.exact ? 100 : Math.min(99, Math.round(result.accuracy));
+  const final = shownAccuracy(result);
   const tier = highestMilestone(final, result.exact);
+  const failed = !!survival && !survives(result, survival);
 
   useLayoutEffect(() => {
     if (settled.current) return;
@@ -114,7 +123,7 @@ export default function ColorResult({ result, mode, round, illusion, reduced, au
     function announce(delay = 0) {
       if (announced.current) return;
       announced.current = true;
-      audio.play(tier, delay);
+      audio.play(failed ? "fail" : tier, delay);
     }
 
     function finish(skip = false) {
@@ -149,15 +158,28 @@ export default function ColorResult({ result, mode, round, illusion, reduced, au
     document.addEventListener("visibilitychange", markHidden);
     const stop = playTimeline(duration, update, () => finish(), TIMING.scoreHoldMs);
     return () => { stop(); document.removeEventListener("visibilitychange", markHidden); };
-  }, [audio, final, onComplete, reduced, tier]);
+  }, [audio, failed, final, onComplete, reduced, tier]);
 
   const targetRgb = comparison >= 1 ? result.targetRgb : renderedRgb(interpolateColor(mode, origin, result.target, comparison));
   const locked = stage !== "count";
+  const verdict = !survival ? undefined : score >= survival.threshold ? "pass" : locked ? failed ? "fail" : "covered" : "pending";
+
+  // Survival earns nothing until the count clears the threshold; then the multiplied score joins in.
+  const gained = survival ? (score >= survival.threshold ? score * pointMultiplier(survival, result.item) : 0) : locked ? result.points : Math.floor(result.points * comparison);
+  const liveTotal = locked ? earned + gained : Math.floor(earned) + gained;
 
   return (
+    <>
+    <header className="cm-mast"><LiveScore title={title} points={liveTotal} /></header>
     <div className="cm-result" data-reveal={stage} data-instant={skipped || undefined} data-score-tier={locked ? tier : undefined}>
       <div className="cm-stage-head cm-result-head" data-screen-entry>
         <h1 id="game-title" className="sr-only">라운드 결과</h1>
+        {survival && (
+          <div className="cm-verdict" data-verdict={verdict} aria-hidden="true">
+            <strong>{verdict === "pass" ? "통과" : verdict === "fail" ? "탈락" : verdict === "covered" ? "덧칠" : ""}</strong>
+            <span>기준 {survival.threshold}{locked && !failed && <b>+{formatPoints(roundPoints(result, survival))}점</b>}</span>
+          </div>
+        )}
         <div className="cm-accuracy">
           {locked && <span className="cm-score-label">정확도</span>}
           <strong className="cm-score-digit" data-score={score} data-locked={locked && !skipped || undefined} aria-hidden="true">
@@ -165,7 +187,7 @@ export default function ColorResult({ result, mode, round, illusion, reduced, au
           </strong>
           {locked && !skipped && tier > 0 && tier < 100 && <span className="cm-score-tier" data-milestone={tier} aria-hidden="true" />}
           {locked && !skipped && tier === 0 && <span className="cm-score-lock" aria-hidden="true" />}
-          <span role="status" className="sr-only">{locked ? `정확도 ${formatAccuracy(score)}${result.exact ? ", 완벽한 정답" : ""}` : ""}</span>
+          <span role="status" className="sr-only">{locked ? `정확도 ${formatAccuracy(score)}${result.exact ? ", 완벽한 정답" : ""}${survival ? `, 기준 ${survival.threshold}, ${failed ? "탈락" : `통과, ${roundPoints(result, survival)}점 획득`}` : ""}, 누적 ${formatPoints(liveTotal)}점` : ""}</span>
         </div>
       </div>
       <div className="cm-comparison">
@@ -177,12 +199,14 @@ export default function ColorResult({ result, mode, round, illusion, reduced, au
           {locked && <ColorCode name="내가 고른 색" rgb={result.guessRgb} />}
         </ComparedSwatch>
       </div>
+      {stage === "complete" && reward}
       {stage === "complete" && illusion && <BackgroundComparison result={result} round={round} />}
       {stage === "complete" && <ColorDetails target={result.target} guess={result.guess} mode={mode} />}
       <div className="cm-result-actions">
         {soundControl}
-        {stage === "complete" && <button className="cm-action" onClick={onContinue}>{round < ROUND_COUNT ? "다음 라운드" : "최종 결과"}</button>}
+        {stage === "complete" && <button className="cm-action" disabled={blocked} onClick={onContinue}>{(survival ? !failed : round < ROUND_COUNT) ? "다음 라운드" : "최종 결과"}</button>}
       </div>
     </div>
+    </>
   );
 }

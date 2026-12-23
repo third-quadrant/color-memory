@@ -23,3 +23,24 @@ CREATE TABLE IF NOT EXISTS inquiry (
   assignee TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
+
+-- 랭킹 닉네임. owner 는 그 이름을 쓰는 브라우저의 열쇠를 해시한 값이고, 이름을 바꾸면 NULL 이 되어 누구나 다시 쓸 수 있다.
+CREATE TABLE IF NOT EXISTS ranking_player (
+  name_key TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  owner TEXT,
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS ranking_player_owner ON ranking_player (owner);
+
+-- 랭킹에 올린 게임 한 판. 순위는 이름마다 가장 높은 점수 하나로 매긴다.
+CREATE TABLE IF NOT EXISTS ranking_run (
+  id TEXT PRIMARY KEY,
+  board TEXT NOT NULL,
+  name_key TEXT NOT NULL,
+  owner TEXT NOT NULL,
+  points REAL NOT NULL,
+  rounds INTEGER NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS ranking_run_board ON ranking_run (board, name_key, points);
