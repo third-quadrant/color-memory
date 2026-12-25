@@ -357,7 +357,7 @@ test("ranking regrades submitted colors and rejects edited or unfinished runs", 
 });
 
 test("items change only the rounds they were used in", () => {
-  const withItem = (accuracy, item) => ({ exact: false, accuracy, item });
+  const withItem = (accuracy, ...items) => ({ exact: false, accuracy, items });
   assert.deepEqual(survivalScore([90, 90].map(graded).concat(withItem(90, "gilding"), withItem(10, "overpaint"), withItem(99, "blank"), graded(5))), { points: 90 * 4, rounds: 3 });
   assert.deepEqual(survivalScore([withItem(20, "gilding")]), { points: 0, rounds: 0 });
   const rounds = survivalRounds([graded(95), graded(95), graded(95), withItem(0, "blank"), graded(95)]);
@@ -379,7 +379,7 @@ test("item rolls and hints stay honest in every mode", () => {
   }
   assert.equal(seen.size, ITEM_IDS.length);
   const base = { target: { h: 350, s: 20, l: 50 }, guess: { h: 10, s: 60, l: 50 }, accuracy: 0, rolls: [0, 0] };
-  assert.deepEqual(itemEffect("vanishing", { mode: "full", ...base }).directions, { h: -1, s: -1, l: 0 });
+  assert.deepEqual(itemEffect("vanishing", { mode: "full", ...base }).directions, { h: 1, s: -1, l: 0 });
   assert.equal(itemEffect("outline", { mode: "mono", ...base }).channel, "l");
   assert.equal(itemEffect("outline", { mode: "saturation", ...base }).channel, "s");
 });
@@ -414,6 +414,127 @@ test("full color pays an item once 200 points build up without one", () => {
   assert.deepEqual(offers("mono", [66, 67, 67, 66]), [0, 0, 0, 0]);
   assert.deepEqual(offers("full", [66, 80, 67, 67, 67]), [0, 1, 0, 0, 1]);
   assert.deepEqual(offers("full", [75, 95, 75, 75, 75]), [0, 2, 0, 1, 0]);
-  assert.deepEqual(offers("full", [66, 67, { accuracy: 99, item: "blank" }, 67]), [0, 0, 0, 1]);
+  assert.deepEqual(offers("full", [66, 67, { accuracy: 99, items: ["blank"] }, 67]), [0, 0, 0, 1]);
   assert.deepEqual(offers("full", [66, 67, 67, 10]), [0, 0, 1, 0]);
+});
+
+test("bots land near their level, get worse under attack and repeat for the same seed", async () => {
+  const { BOT_LEVEL_IDS, botGuess, seededRandom } = await import("../src/lib/color-bot.ts");
+  const { makeTarget, MODES } = await import("../src/lib/color-game.ts");
+  const { evaluateColor } = await import("../src/lib/perceptual-color.ts");
+  const turn = { round: 1, attacks: [], exposed: false, hints: 0, illusion: false };
+  for (const { id: mode } of MODES) {
+    const average = (level, extra = {}) => {
+      let sum = 0;
+      for (let index = 0; index < 200; index++) {
+        const random = seededRandom(`${mode}:${index}`);
+        const target = makeTarget(mode, undefined, random);
+        const guess = botGuess(level, { ...turn, mode, target, ...extra }, random);
+        for (const channel of ["h", "s", "l"]) assert.ok(Number.isInteger(guess[channel]) && guess[channel] >= 0 && guess[channel] <= (channel === "h" ? 360 : 100));
+        sum += evaluateColor(mode, target, guess).accuracy;
+      }
+      return sum / 200;
+    };
+    const [easy, normal, expert] = BOT_LEVEL_IDS.map(level => average(level));
+    console.log(mode, Math.round(easy), Math.round(normal), Math.round(expert));
+    assert.ok(easy + 8 < normal && normal + 8 < expert && expert < 97);
+    assert.ok(average("normal", { attacks: ["croquis", "aperture"] }) + 8 < normal);
+  }
+  const target = { h: 200, s: 60, l: 45 };
+  const once = () => botGuess("normal", { ...turn, mode: "full", target }, seededRandom("same"));
+  assert.deepEqual(once(), once());
+});
+
+test("several items in one round add up, and only as many as were earned", () => {
+  const items = parseBoard("survival:full:standard:items");
+  const target = { h: 200, s: 60, l: 50 };
+  const hit = { target, guess: target }, miss = { target, guess: { h: 20, s: 60, l: 50 } };
+  assert.deepEqual(gradeRun(items, [hit, hit, { ...hit, items: ["gilding", "exposure"] }, miss]), { points: 400, rounds: 3 });
+  assert.equal(gradeRun(items, [hit, { ...hit, items: ["gilding", "exposure"] }, miss]), undefined);
+  assert.equal(gradeRun(items, [hit, hit, { ...hit, items: ["gilding", "gilding"] }, miss]), undefined);
+  assert.deepEqual(gradeRun(items, [hit, { ...hit, item: "gilding" }, miss]), gradeRun(items, [hit, { ...hit, items: ["gilding"] }, miss]));
+});
+
+test("a second hint of the same kind opens another value, and stops when none is left", async () => {
+  const { canUseItem } = await import("../src/lib/color-items.ts");
+  const base = { mode: "full", target: { h: 200, s: 60, l: 50 }, guess: { h: 0, s: 50, l: 50 }, accuracy: 10, rolls: [.9, .5] };
+  const used = [];
+  for (let count = 0; count < 3; count++) { assert.ok(canUseItem("sample", "full", used)); used.push(itemEffect("sample", { ...base, used })); }
+  assert.equal(new Set(used.map(effect => effect.channel)).size, 3);
+  assert.equal(canUseItem("sample", "full", used), false);
+  assert.equal(canUseItem("outline", "full", used), false);
+  assert.ok(canUseItem("study", "full", [{ id: "study", accuracy: 3 }]));
+  assert.equal(canUseItem("gilding", "full", [{ id: "gilding" }]), false);
+});
+
+test("critique follows distance along the slider, and is wrong by one step at most", () => {
+  const base = { mode: "full", accuracy: 0 };
+  const advice = (target, guess, rolls = [.25, 0]) => itemEffect("critique", { ...base, target, guess, rolls }).advice;
+  const target = { h: 200, s: 50, l: 50 };
+  // .25, .868 and .486 are all above the share that is wrong.
+  assert.deepEqual(advice(target, { h: 192, s: 47, l: 53 }), { h: 0, s: 0, l: 0 });
+  assert.deepEqual(advice(target, { h: 180, s: 60, l: 40 }), { h: 1, s: -1, l: 1 });
+  assert.deepEqual(advice(target, { h: 130, s: 75, l: 30 }), { h: 2, s: -2, l: 2 });
+  assert.deepEqual(advice(target, { h: 10, s: 90, l: 10 }), { h: 3, s: -3, l: 3 });
+  assert.equal(advice({ ...target, h: 358 }, { ...target, h: 3 }).h, 0);
+  let wrong = 0;
+  for (let index = 0; index < 6000; index++) {
+    const guess = { h: index * 7 % 360, s: index * 3 % 101, l: index % 101 };
+    const honest = advice(target, guess), heard = advice(target, guess, [Math.random(), Math.random()]);
+    for (const channel of ["h", "s", "l"]) {
+      if (heard[channel] !== honest[channel]) wrong++;
+      assert.equal(Math.abs(heard[channel] - honest[channel]) <= 1, true);
+      assert.ok(heard[channel] * honest[channel] >= 0);
+    }
+  }
+  assert.ok(Math.abs(wrong / 18000 - .2) < .02, String(wrong / 18000));
+});
+
+test("a signature pays triple from 90 and nothing below it, and never shares a round", async () => {
+  const { roomPoints } = await import("../src/lib/color-room.ts");
+  const { roundPoints, survives } = await import("../src/lib/color-survival.ts");
+  assert.deepEqual([[90, ["signature"]], [89, ["signature"]], [89, ["gilding"]], [50, []]].map(([shown, items]) => roomPoints(shown, items)), [270, 0, 178, 50]);
+  const { canUseItem } = await import("../src/lib/color-items.ts");
+  const { botItems } = await import("../src/lib/color-bot.ts");
+  assert.ok(canUseItem("signature", "full", []));
+  assert.equal(canUseItem("signature", "full", [{ id: "exposure" }]), false);
+  assert.equal(canUseItem("study", "full", [{ id: "signature" }]), false);
+  for (let index = 0; index < 300; index++) {
+    for (const [level, odds] of [["easy", .25], ["normal", .15], ["expert", .5]]) {
+      const roll = index / 300;
+      const items = botItems(level, ["study", "signature", "gilding"], () => roll);
+      assert.equal(items.includes("signature"), roll < odds);
+      assert.ok(!items.includes("signature") || items.length === 1);
+    }
+  }
+  const board = { kind: "survival", mode: "full", variant: "standard", items: true };
+  const target = { h: 200, s: 60, l: 50 }, hit = { target, guess: target }, miss = { target, guess: { h: 20, s: 95, l: 0 } };
+  assert.ok(gradeRun(board, [hit, hit, { ...hit, items: ["signature"] }, miss]));
+  assert.equal(gradeRun(board, [hit, hit, { ...hit, items: ["study", "signature"] }, miss]), undefined);
+  const round = { level: 1, step: 2, threshold: 40, exposureMs: 1 };
+  const signed = accuracy => ({ exact: false, accuracy, items: ["signature"] });
+  assert.equal(roundPoints(signed(95), round), 570);
+  assert.equal(roundPoints(signed(60), round), 0);
+  assert.equal(survives(signed(60), round), true);
+});
+
+test("the closer of two colors counts", async () => {
+  const { closerColor } = await import("../src/lib/perceptual-color.ts");
+  const target = { h: 200, s: 60, l: 50 }, near = { h: 205, s: 60, l: 50 }, far = { h: 20, s: 60, l: 50 };
+  assert.equal(closerColor("full", target, far, near).color, near);
+  assert.equal(closerColor("full", target, near, far).color, near);
+  assert.equal(closerColor("full", target, far).rest, undefined);
+});
+
+test("survival item slots grow every four rounds up to six, and rooms hold five", async () => {
+  const { itemSlots } = await import("../src/lib/color-items.ts");
+  const { fillHand } = await import("../src/lib/color-room.ts");
+  assert.deepEqual([0, 3, 4, 7, 8, 12, 16, 40].map(itemSlots), [2, 2, 3, 3, 4, 5, 6, 6]);
+  assert.equal(fillHand(["study", "study", "study", "study"], ["study", "study"]).length, 5);
+  const board = { kind: "survival", mode: "full", variant: "standard", items: true };
+  const target = { h: 200, s: 60, l: 50 }, hit = { target, guess: target }, miss = { target, guess: { h: 20, s: 95, l: 0 } };
+  const saved = (rounds, count) => gradeRun(board, [...Array(rounds).fill(hit), { ...hit, items: Array(count).fill("study") }, miss]);
+  assert.ok(saved(16, 6));
+  assert.equal(saved(12, 6), undefined);
+  assert.ok(saved(12, 5));
 });

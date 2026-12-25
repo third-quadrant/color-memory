@@ -5,7 +5,7 @@ import { MODES, formatPoints } from "../lib/color-game";
 import { boardId, cleanNickname, type Board, type Move, type Ranking, type Submitted } from "../lib/color-ranking";
 import { claimNickname, fetchRanking, submitRun } from "../lib/ranking-client";
 
-const failure = (error: unknown) => error instanceof ApiError && !error.demo ? error.message : "연결하지 못했어요. 잠시 뒤 다시 시도해 주세요";
+export const failure = (error: unknown) => error instanceof ApiError && !error.demo ? error.message : "연결하지 못했어요. 잠시 뒤 다시 시도해 주세요";
 
 function NicknameForm({ nickname, action, onSubmit }: { nickname: string; action: (changed: boolean) => string; onSubmit: (nickname: string) => Promise<void> }) {
   const id = useId();
@@ -86,7 +86,7 @@ export function RankingSubmit({ board, moves, nickname, onNickname, onOpen }: {
   );
 }
 
-function Choices<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: readonly (readonly [T, string])[]; onChange: (value: T) => void }) {
+export function Choices<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: readonly (readonly [T, string])[]; onChange: (value: T) => void }) {
   const name = useId();
   return (
     <fieldset className="cm-formats">
@@ -98,7 +98,7 @@ function Choices<T extends string>({ label, value, options, onChange }: { label:
   );
 }
 
-const modeNames = { full: "풀컬러", mono: "모노크롬", saturation: "채도" } as const;
+export const modeNames = { full: "풀컬러", mono: "모노크롬", saturation: "채도" } as const;
 
 export function RankingDialog({ initial, onClose }: { initial: Board; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);

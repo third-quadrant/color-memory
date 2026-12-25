@@ -1,5 +1,6 @@
 // 템플릿 공통 Worker 도구. 템플릿마다 그대로 복사해 쓴다(템플릿은 서로 import 하지 않는다).
 import type { Context, MiddlewareHandler } from "hono";
+import { cors } from "hono/cors";
 
 export type Bindings = { DB: D1Database; ASSETS: Fetcher; ADMIN_TOKEN?: string };
 
@@ -82,6 +83,23 @@ export async function sha256(text: string) {
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** The GitHub Pages copy of the game uses the ranking and rooms of this address. */
+export const pagesCors = cors({
+  origin: "https://third-quadrant.github.io",
+  allowMethods: ["GET", "POST"],
+  allowHeaders: ["content-type", "x-player-key"],
+  maxAge: 86400,
+});
+
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+export const isUuid = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
+
+/** The browser's random key, stored only as a hash. Whoever holds it is that player. */
+export async function playerId(c: Context) {
+  const key = c.req.header("x-player-key");
+  return isUuid(key) ? sha256(key) : undefined;
+}
+
 /** 4자리 비밀번호 같은 짧은 비밀을 소금과 함께 저장한다. */
 export async function hashSecret(secret: string) {
   const salt = crypto.randomUUID();
@@ -109,14 +127,10 @@ export async function rateLimited(c: Context<{ Bindings: Bindings }>, bucket: st
   const ip = c.req.header("cf-connecting-ip") ?? "local";
   const key = `${bucket}:${await sha256(ip)}`;
   const now = Math.floor(Date.now() / 1000);
-  const row = await c.env.DB.prepare("SELECT count, window_start FROM rate_limit WHERE key = ?").bind(key).first<{ count: number; window_start: number }>();
-  if (!row || now - row.window_start >= windowSec) {
-    await c.env.DB.prepare("INSERT INTO rate_limit (key, count, window_start) VALUES (?, 1, ?) ON CONFLICT(key) DO UPDATE SET count = 1, window_start = excluded.window_start").bind(key, now).run();
-    return false;
-  }
-  if (row.count >= limit) return true;
-  await c.env.DB.prepare("UPDATE rate_limit SET count = count + 1 WHERE key = ?").bind(key).run();
-  return false;
+  const count = await c.env.DB.prepare(`INSERT INTO rate_limit (key, count, window_start) VALUES (?1, 1, ?2)
+    ON CONFLICT(key) DO UPDATE SET count = CASE WHEN ?2 - window_start >= ?3 THEN 1 ELSE count + 1 END, window_start = CASE WHEN ?2 - window_start >= ?3 THEN ?2 ELSE window_start END
+    RETURNING count`).bind(key, now, windowSec).first<number>("count");
+  return (count ?? 0) > limit;
 }
 
 /** 행마다 보존 기한: created_at(datetime('now') 형식)이 days 일보다 오래된 행을 지운다. */

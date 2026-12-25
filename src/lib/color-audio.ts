@@ -1,4 +1,4 @@
-import type { ItemId } from "./color-items";
+import type { HandId } from "./color-room";
 import { playItemSound } from "./item-audio";
 
 type Sound = "tick" | "fail" | 0 | 80 | 90 | 95 | 100;
@@ -70,7 +70,7 @@ export class ColorAudio {
     }
   };
 
-  playItem = (id: ItemId, level = 1) => {
+  playItem = (id: HandId, level = 1) => {
     if (this.enabled && this.context?.state === "running" && this.output && !document.hidden) playItemSound(this.context, this.output, id, level);
   };
 

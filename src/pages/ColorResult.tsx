@@ -4,12 +4,12 @@ import { ItemIcon } from "./ColorItems";
 import ColorDetails, { ColorGauges } from "./ColorDetails";
 import { ROUND_COUNT, TIMING, formatAccuracy, formatPoints, type ModeId } from "../lib/color-game";
 import { illusionSurround } from "../lib/color-illusion";
-import { ITEMS, type ItemId } from "../lib/color-items";
-import { pointMultiplier, roundPoints, shownAccuracy, survivalRounds, survives, type SurvivalRound } from "../lib/color-survival";
+import { ITEMS, signatureMissed, type ItemId } from "../lib/color-items";
+import { pointMultiplier, roundPoints, scoringBar, shownAccuracy, survivalRounds, survives, usedIn, type SurvivalRound } from "../lib/color-survival";
 import { playTimeline, scoreDigitFrame, scoreRevealProgress } from "../lib/color-motion";
 import { highestMilestone, interpolateColor, renderedRgb, revealStartColor, rgbCss, rgbHex, swatchCodeInk, type evaluateColor, type RGB } from "../lib/perceptual-color";
 
-export type Result = ReturnType<typeof evaluateColor> & { item?: ItemId };
+export type Result = ReturnType<typeof evaluateColor> & { items?: readonly ItemId[]; rest?: ReturnType<typeof evaluateColor> };
 
 export const Swatch = memo(function Swatch({ rgb, kind }: { rgb: RGB; kind: "target" | "guess" }) {
   return <div className="cm-swatch" data-swatch={kind} role="img" aria-label={kind === "target" ? "목표색" : "내 색"} style={{ backgroundColor: rgbCss(rgb) }} />;
@@ -82,8 +82,8 @@ export function RoundRecaps({ results, mode, illusion, survival }: { results: re
       {results.map((result, index) => (
         <details className="cm-round-recap" key={index}>
           <summary>
-            <span className="cm-round-recap-name">{index + 1}라운드{result.item && <span className="cm-round-recap-item"><ItemIcon id={result.item} />{ITEMS[result.item].name}</span>}</span>
-            <span className="cm-round-recap-score">{result.item === "blank" ? "건너뜀" : rounds ? `${shownAccuracy(result)} · 기준 ${rounds[index]!.threshold} · +${formatPoints(roundPoints(result, rounds[index]!))}점` : `${formatPoints(result.points)}점`}</span>
+            <span className="cm-round-recap-name">{index + 1}라운드{result.items?.map((id, position) => <span className="cm-round-recap-item" key={position}><ItemIcon id={id} />{ITEMS[id].name}</span>)}</span>
+            <span className="cm-round-recap-score">{usedIn(result, "blank") ? "건너뜀" : rounds ? `${shownAccuracy(result)} · 기준 ${rounds[index]!.threshold} · +${formatPoints(roundPoints(result, rounds[index]!))}점` : `${formatPoints(result.points)}점`}</span>
             <i aria-hidden="true" />
           </summary>
           <div className="cm-round-recap-body">
@@ -165,7 +165,7 @@ export default function ColorResult({ title, earned, result, mode, round, illusi
   const verdict = !survival ? undefined : score >= survival.threshold ? "pass" : locked ? failed ? "fail" : "covered" : "pending";
 
   // Survival earns nothing until the count clears the threshold; then the multiplied score joins in.
-  const gained = survival ? (score >= survival.threshold ? score * pointMultiplier(survival, result.item) : 0) : locked ? result.points : Math.floor(result.points * comparison);
+  const gained = survival ? (score >= scoringBar(survival, result.items) ? score * pointMultiplier(survival, result.items) : 0) : locked ? result.points : Math.floor(result.points * comparison);
   const liveTotal = locked ? earned + gained : Math.floor(earned) + gained;
 
   return (
@@ -177,7 +177,7 @@ export default function ColorResult({ title, earned, result, mode, round, illusi
         {survival && (
           <div className="cm-verdict" data-verdict={verdict} aria-hidden="true">
             <strong>{verdict === "pass" ? "통과" : verdict === "fail" ? "탈락" : verdict === "covered" ? "덧칠" : ""}</strong>
-            <span>기준 {survival.threshold}{locked && !failed && <b>+{formatPoints(roundPoints(result, survival))}점</b>}</span>
+            <span>기준 {survival.threshold}{locked && !failed && signatureMissed(final, result.items) && " · 서명 실패"}{locked && !failed && <b>+{formatPoints(roundPoints(result, survival))}점</b>}</span>
           </div>
         )}
         <div className="cm-accuracy">
@@ -199,6 +199,7 @@ export default function ColorResult({ title, earned, result, mode, round, illusi
           {locked && <ColorCode name="내가 고른 색" rgb={result.guessRgb} />}
         </ComparedSwatch>
       </div>
+      {locked && result.rest && <p className="cm-rest"><i aria-hidden="true" style={{ background: rgbCss(result.rest.guessRgb) }} />두폭의 다른 색은 정확도 {shownAccuracy(result.rest)}</p>}
       {stage === "complete" && reward}
       {stage === "complete" && illusion && <BackgroundComparison result={result} round={round} />}
       {stage === "complete" && <ColorDetails target={result.target} guess={result.guess} mode={mode} />}

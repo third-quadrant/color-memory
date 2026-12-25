@@ -53,6 +53,13 @@ export function distanceToAccuracy(mode: ModeId, distance: number, exact: boolea
 // One accuracy point is one game point; summing this value never uses the rounded label.
 export const accuracyToPoints = (accuracy: number) => accuracy;
 
+/** With two colors made, the closer one counts. */
+export function closerColor(mode: ModeId, target: Hsl, guess: Hsl, other?: Hsl) {
+  const first = evaluateColor(mode, target, guess);
+  const second = other && evaluateColor(mode, target, other);
+  return second && second.accuracy > first.accuracy ? { best: second, rest: first, color: other } : { best: first, rest: second, color: guess };
+}
+
 export function evaluateColor(mode: ModeId, target: Hsl, guess: Hsl) {
   const [modeTarget, modeGuess] = inMode(mode, target, guess);
   const targetRgb = renderedRgb(modeTarget);

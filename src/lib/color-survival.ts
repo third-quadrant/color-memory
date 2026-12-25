@@ -1,5 +1,5 @@
 import { MODES, type ModeId } from "./color-game.ts";
-import { PITY_POINTS, offerSize, type ItemId } from "./color-items.ts";
+import { PITY_POINTS, SIGNATURE_SCORE, itemBoost, offerSize, signatureMissed, type ItemId } from "./color-items.ts";
 import type { Variant } from "./color-illusion.ts";
 
 export type SurvivalRecord = { points: number; rounds: number };
@@ -13,15 +13,16 @@ const PREFERENCE_KEY = "color-memory.survival.v1";
 export const survivalThreshold = (level: number) => Math.min(95, 40 + (level - 1) * 4);
 export const survivalExposureMs = (level: number) => Math.max(500, Math.round(4000 * .9 ** (level - 1)));
 
-type Graded = { exact: boolean; accuracy: number; item?: ItemId };
+type Graded = { exact: boolean; accuracy: number; items?: readonly ItemId[] };
+export const usedIn = (result: { items?: readonly ItemId[] }, id: ItemId) => !!result.items?.includes(id);
 // Judge the whole number on screen, so a displayed 40 always clears a threshold of 40.
 export const shownAccuracy = ({ exact, accuracy }: Graded) => exact ? 100 : Math.min(99, Math.round(accuracy));
 
 // The weakest of the last three rounds sets how many levels the next round climbs.
 function nextStep(results: readonly Graded[]) {
   // A skipped round says nothing about skill, and never speeds up the round after it.
-  const played = results.filter(result => result.item !== "blank");
-  if (played.length < 3 || results[results.length - 1]!.item === "blank") return 1;
+  const played = results.filter(result => !usedIn(result, "blank"));
+  if (played.length < 3 || usedIn(results[results.length - 1]!, "blank")) return 1;
   const weakest = Math.min(...played.slice(-3).map(shownAccuracy));
   return weakest >= 90 ? 4 : weakest >= 80 ? 3 : weakest >= 70 ? 2 : 1;
 }
@@ -32,16 +33,18 @@ export function survivalRounds(results: readonly Graded[]): SurvivalRound[] {
   return Array.from({ length: results.length + 1 }, (_, index) => {
     const step = nextStep(results.slice(0, index));
     level += step;
-    const exposed = results[index - 1]?.item === "exposure" ? 2 : 1;
+    const exposed = index > 0 && usedIn(results[index - 1]!, "exposure") ? 2 : 1;
     return { level, step, threshold: survivalThreshold(level), exposureMs: survivalExposureMs(level) * exposed };
   });
 }
 
-const clears = (result: Graded, { threshold }: SurvivalRound) => result.item !== "blank" && shownAccuracy(result) >= threshold;
-export const survives = (result: Graded, round: SurvivalRound) => result.item === "blank" || result.item === "overpaint" || clears(result, round);
-export const pointMultiplier = ({ step }: SurvivalRound, item?: ItemId) => item === "gilding" ? step * 2 : step;
+const clears = (result: Graded, { threshold }: SurvivalRound) => !usedIn(result, "blank") && shownAccuracy(result) >= threshold;
+export const survives = (result: Graded, round: SurvivalRound) => usedIn(result, "blank") || usedIn(result, "overpaint") || clears(result, round);
+export const pointMultiplier = ({ step }: SurvivalRound, items: readonly ItemId[] = []) => step * itemBoost(items);
+/** What the number on screen has to reach before the round earns anything. */
+export const scoringBar = ({ threshold }: SurvivalRound, items: readonly ItemId[] = []) => items.includes("signature") ? Math.max(threshold, SIGNATURE_SCORE) : threshold;
 // Multiplying by the levels climbed means skipping ahead never costs points against a slower climb.
-export const roundPoints = (result: Graded, round: SurvivalRound) => clears(result, round) ? shownAccuracy(result) * pointMultiplier(round, result.item) : 0;
+export const roundPoints = (result: Graded, round: SurvivalRound) => clears(result, round) && !signatureMissed(shownAccuracy(result), result.items) ? shownAccuracy(result) * pointMultiplier(round, result.items) : 0;
 
 /** How many items each round offers. Full color also pays out once enough points build up without one. */
 export function itemOffers(mode: ModeId, results: readonly Graded[]): number[] {
@@ -49,7 +52,7 @@ export function itemOffers(mode: ModeId, results: readonly Graded[]): number[] {
   let saved = 0;
   return results.map((result, index) => {
     const round = rounds[index]!;
-    if (result.item === "blank" || !survives(result, round)) return 0;
+    if (usedIn(result, "blank") || !survives(result, round)) return 0;
     saved += roundPoints(result, round);
     const size = offerSize(shownAccuracy(result)) || (mode === "full" && saved >= PITY_POINTS ? 1 : 0);
     if (size) saved = 0;

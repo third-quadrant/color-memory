@@ -1,14 +1,14 @@
 import { api } from "./api";
 import { boardId, type Board, type Move, type Ranking, type Submitted } from "./color-ranking";
 
-// GitHub Pages only serves files, so that copy shares the ranking of the BAZE address.
-const RANKING_HOST = import.meta.env.MODE === "github-pages" ? "https://color.baze.cloud" : "";
+// GitHub Pages only serves files, so that copy shares the ranking and rooms of the BAZE address.
+export const GAME_HOST = import.meta.env.MODE === "github-pages" ? "https://color.baze.cloud" : "";
 
 const PLAYER_KEY = "color-memory.player.v1";
 const NICKNAME_KEY = "color-memory.nickname.v1";
 
 let playerKey: string | undefined;
-function readPlayerKey() {
+export function readPlayerKey() {
   if (playerKey) return playerKey;
   try { playerKey = localStorage.getItem(PLAYER_KEY) ?? undefined; } catch { /* Kept for this visit only. */ }
   if (!playerKey) {
@@ -25,7 +25,7 @@ export function saveNickname(nickname: string) {
   try { localStorage.setItem(NICKNAME_KEY, nickname); } catch { /* Kept for this visit only. */ }
 }
 
-const call = <T,>(path: string, body?: unknown) => api<T>(`${RANKING_HOST}/api/ranking${path}`, {
+const call = <T,>(path: string, body?: unknown) => api<T>(`${GAME_HOST}/api/ranking${path}`, {
   headers: { "content-type": "application/json", "x-player-key": readPlayerKey() },
   ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }),
 });

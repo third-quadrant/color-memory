@@ -1,12 +1,12 @@
 import { dailyDay, dailyPalette, scoreHundredths } from "./color-daily.ts";
 import { MODES, ROUND_COUNT, type Hsl, type ModeId } from "./color-game.ts";
-import { ITEM_IDS, MAX_ITEMS, itemInMode, type ItemId } from "./color-items.ts";
+import { ITEM_IDS, MAX_SLOTS, itemSlots, itemInMode, oncePerRound, signatureClash, type ItemId } from "./color-items.ts";
 import type { Variant } from "./color-illusion.ts";
 import { itemOffers, survivalRounds, survivalScore, survives } from "./color-survival.ts";
 import { evaluateColor } from "./perceptual-color.ts";
 
 export type Board = { kind: "daily"; day: string } | { kind: "survival"; mode: ModeId; variant: Variant; items?: boolean };
-export type Move = { target: Hsl; guess: Hsl; item?: ItemId };
+export type Move = { target: Hsl; guess: Hsl; items?: readonly ItemId[] };
 export type RankingRow = { rank: number; name: string; points: number; rounds: number; mine: boolean };
 export type Ranking = { nickname: string | null; rows: RankingRow[] };
 export type Submitted = { nickname: string; rank: number | null; points: number | null; kept: boolean };
@@ -36,10 +36,19 @@ export function cleanNickname(value: unknown) {
 }
 export const nicknameKey = (name: string) => name.toLowerCase();
 
-function color(value: unknown): Hsl | undefined {
+export function parseColor(value: unknown): Hsl | undefined {
   const { h, s, l } = (value ?? {}) as Record<string, unknown>;
   const within = (part: unknown, max: number): part is number => typeof part === "number" && Number.isInteger(part) && part >= 0 && part <= max;
   return within(h, 359) && within(s, 100) && within(l, 100) ? { h, s, l } : undefined;
+}
+
+/** A game that was already open before several items were allowed sends a single `item`. */
+function parseItems(move: { items?: unknown; item?: unknown }): ItemId[] | undefined {
+  const sent = move.items ?? (move.item == null ? [] : [move.item]);
+  if (!Array.isArray(sent) || sent.length > MAX_SLOTS) return;
+  const items = sent.map(value => ITEM_IDS.find(id => id === value));
+  if (items.every(item => item !== undefined) && items.every((item, index) => !oncePerRound(item) || items.indexOf(item) === index)
+    && items.every((item, index) => !signatureClash(item, items.slice(0, index)))) return items;
 }
 
 /** Grade the submitted colors again, so a made-up total is never accepted. */
@@ -47,10 +56,11 @@ export function gradeRun(board: Board, moves: unknown): { points: number; rounds
   if (!Array.isArray(moves) || !moves.length || moves.length > MAX_MOVES) return;
   const parsed: Move[] = [];
   for (const move of moves) {
-    const target = color(move?.target), guess = color(move?.guess);
-    const item = ITEM_IDS.find(id => id === move.item);
-    if (!target || !guess || (move.item != null && (!item || board.kind === "daily" || !board.items || !itemInMode(item, board.mode)))) return;
-    parsed.push({ target, guess, item });
+    const target = parseColor(move?.target), guess = parseColor(move?.guess);
+    if (!target || !guess) return;
+    const items = parseItems(move);
+    if (!items || (items.length && (board.kind === "daily" || !board.items || !items.every(item => itemInMode(item, board.mode))))) return;
+    parsed.push({ target, guess, items });
   }
   if (board.kind === "daily") {
     const palette = dailyPalette(board.day);
@@ -61,7 +71,7 @@ export function gradeRun(board: Board, moves: unknown): { points: number; rounds
   // The same ranges makeTarget draws from.
   const [minS, maxS, minL, maxL] = board.mode === "mono" ? [35, 75, 12, 88] : [board.mode === "full" ? 25 : 10, 95, 28, 72];
   if (parsed.some(({ target }) => target.s < minS! || target.s > maxS! || target.l < minL! || target.l > maxL!)) return;
-  const results = parsed.map(({ target, guess, item }) => ({ ...evaluateColor(board.mode, target, guess), item }));
+  const results = parsed.map(({ target, guess, items }) => ({ ...evaluateColor(board.mode, target, guess), items }));
   const rounds = survivalRounds(results);
   // A finished run clears every round but its last.
   if (results.some((result, index) => survives(result, rounds[index]!) !== (index < results.length - 1))) return;
@@ -69,8 +79,10 @@ export function gradeRun(board: Board, moves: unknown): { points: number; rounds
   const offers = itemOffers(board.mode, results);
   let held = 0;
   for (const [index, result] of results.entries()) {
-    if (result.item && --held < 0) return;
-    if (offers[index]) held = Math.min(MAX_ITEMS, held + 1);
+    held -= result.items?.length ?? 0;
+    if (held < 0) return;
+    // Games opened before slots grew had three from the start.
+    if (offers[index]) held = Math.min(Math.max(3, itemSlots(index + 1)), held + 1);
   }
   const score = survivalScore(results);
   return score.points > 0 ? score : undefined;

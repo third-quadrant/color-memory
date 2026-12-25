@@ -1,10 +1,10 @@
-import type { ItemId } from "./color-items.ts";
+import type { HandId } from "./color-room.ts";
 
 type Tone = { at?: number; for: number; gain: number; to?: number; attack?: number; type?: OscillatorType };
 type Noise = { at?: number; for: number; gain: number; to?: number; attack?: number; filter?: BiquadFilterType; q?: number };
 
 /** Each item is played from scratch: tones for light, filtered noise for paper, brush and shutter. */
-export function playItemSound(ctx: BaseAudioContext, destination: AudioNode, id: ItemId, level = 1) {
+export function playItemSound(ctx: BaseAudioContext, destination: AudioNode, id: HandId, level = 1) {
   const start = ctx.currentTime + .01;
   const output = ctx.createGain();
   output.gain.value = level;
@@ -82,6 +82,48 @@ export function playItemSound(ctx: BaseAudioContext, destination: AudioNode, id:
       noise(700, { at: .04, for: .5, gain: .05, to: 330, attack: .1, filter: "lowpass" });
       noise(1700, { at: .54, for: .05, gain: .2, attack: .001 });
       tone(150, { at: .54, for: .1, gain: .1, to: 85, attack: .002 });
+      break;
+    case "diptych": // Two panels swing open, one after the other.
+      for (const [at, frequency] of [[0, 392], [.2, 587.33]] as const) {
+        noise(420, { at, for: .09, gain: .3, attack: .003, filter: "lowpass" });
+        tone(frequency, { at: at + .02, for: .6, gain: .06, attack: .008 });
+      }
+      break;
+    case "critique": // Somebody mumbling a few words.
+      [196, 233, 208, 165].forEach((frequency, index) =>
+        tone(frequency, { at: index * .13, for: .12, gain: .11, to: frequency * (index === 3 ? .8 : 1.1), attack: .03, type: "triangle" }));
+      break;
+    case "signature": // A quick scratch of the pen, then the seal comes down.
+      noise(3400, { for: .26, gain: .17, to: 2300, attack: .05, q: 2 });
+      noise(300, { at: .36, for: .13, gain: .55, attack: .002, filter: "lowpass" });
+      tone(110, { at: .36, for: .2, gain: .17, to: 62, attack: .002 });
+      break;
+    case "varnish": // One smooth, glossy sweep.
+      noise(900, { for: .6, gain: .2, to: 3000, attack: .25, q: .7 });
+      tone(1174.66, { at: .4, for: .8, gain: .045, to: 1318.5, attack: .1 });
+      break;
+    case "fresco": // Plaster drying and cracking.
+      [0, .09, .13, .27, .31, .46].forEach((at, index) => noise(1500 + index % 3 * 800, { at, for: .035, gain: .3 - index * .025, attack: .001, q: 2.5 }));
+      noise(200, { for: .2, gain: .3, attack: .01, filter: "lowpass" });
+      break;
+    case "aperture": // Metal blades closing in.
+      for (let blade = 0; blade < 5; blade++) noise(3200 - blade * 420, { at: blade * .045, for: .04, gain: .16, attack: .002, q: 3 });
+      tone(180, { at: .24, for: .22, gain: .12, to: 70, attack: .003 });
+      break;
+    case "pointillism": // Brush tips dabbing at random heights.
+      [740, 988, 622, 1175, 831, 1397, 698].forEach((frequency, index) =>
+        tone(frequency, { at: index * .07, for: .055, gain: .07, to: frequency * .8, attack: .002 }));
+      break;
+    case "complement": // Two notes that cannot settle.
+      tone(370, { for: .8, gain: .06, attack: .04, type: "triangle" });
+      tone(523.25, { at: .08, for: .72, gain: .06, attack: .04, type: "triangle" });
+      break;
+    case "print": // A press comes down and peels away.
+      noise(260, { for: .14, gain: .5, attack: .004, filter: "lowpass" });
+      noise(1100, { at: .22, for: .34, gain: .16, to: 3600, attack: .2, q: 1.2 });
+      break;
+    case "croquis": // Fast charcoal strokes.
+      for (let stroke = 0; stroke < 6; stroke++) noise(1700 + stroke % 2 * 900, { at: stroke * .075, for: .07, gain: .24, attack: .02, q: 1.6 });
       break;
   }
 }

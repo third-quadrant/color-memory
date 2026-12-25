@@ -1,17 +1,17 @@
 // @refresh reset
 // A live edit restarts the game: a kept session may not have the fields new code expects.
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type CSSProperties } from "react";
-import { ColorAudio, readSoundEnabled, saveSoundEnabled } from "../lib/color-audio";
-import { dailyDay, dailyPalette, formatDailyDay, saveDailyBest, scoreHundredths, type Daily } from "../lib/color-daily";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { Link, useLocation } from "react-router";
+import { dailyDay, dailyPalette, formatDailyDay, parseDaily, saveDailyBest, scoreHundredths, type Daily } from "../lib/color-daily";
 import {
-  CHANNELS, MAX_TOTAL, MODES, ROUND_COUNT, TIMING, exposureMs, formatPoints,
-  initialGuess, makeTarget, sliderTrack, type Channel, type Hsl, type ModeId,
+  MAX_TOTAL, MODES, ROUND_COUNT, TIMING, exposureMs, formatPoints,
+  initialGuess, makeTarget, type Channel, type Hsl, type ModeId,
 } from "../lib/color-game";
 import {
-  AFTERIMAGE_MS, MAX_ITEMS, itemEffect, itemRule, readItemsEnabled, rollItems, saveItemsEnabled, type ItemEffect, type ItemId,
+  AFTERIMAGE_MS, MAX_SLOTS, START_SLOTS, canUseItem, itemEffect, itemRule, itemSlots, readItemsEnabled, rollItems, saveItemsEnabled, type ItemEffect, type ItemId,
 } from "../lib/color-items";
 import { illusionSurround, readVariant, saveVariant, type Variant } from "../lib/color-illusion";
-import { playScreenMotion, playTimeline, readMotionEnabled, saveMotionEnabled } from "../lib/color-motion";
+import { playScreenMotion, playTimeline } from "../lib/color-motion";
 import { readGameRecords, readLegacyRecords, writeGameRecord, type LegacyRecords, type Records } from "../lib/color-records";
 import {
   itemOffers, pointMultiplier, readSurvivalEnabled, readSurvivalRecords, saveSurvivalEnabled, shownAccuracy, survivalRounds, survivalScore, survives, writeSurvivalRecord,
@@ -19,19 +19,22 @@ import {
 } from "../lib/color-survival";
 import { rankableDay, type Board } from "../lib/color-ranking";
 import { readNickname, saveNickname } from "../lib/ranking-client";
-import { evaluateColor, renderedRgb } from "../lib/perceptual-color";
+import { roomFromSearch } from "../lib/room-client";
+import { closerColor, evaluateColor } from "../lib/perceptual-color";
 import { DailyEntry, dailyTitle } from "./ColorDaily";
-import { ItemReward, ItemTray, SliderMarks } from "./ColorItems";
-import { RankingDialog, RankingEntry, RankingSubmit } from "./ColorRanking";
-import ColorResult, { LiveScore, RoundRecaps, Swatch, type Result } from "./ColorResult";
+import { ItemReward, ItemTray } from "./ColorItems";
+import { Choices, RankingDialog, RankingEntry, RankingSubmit, modeNames } from "./ColorRanking";
+import ColorResult, { LiveScore, RoundRecaps, type Result } from "./ColorResult";
+import ColorRoom, { RoomEntry } from "./ColorRoom";
+import { Diptych, GameSample, Slider, Switch, useGamePreferences } from "./ColorStage";
 import "./color-memory.css";
 
 type Session = { mode: ModeId; variant: Variant; survival: boolean; itemMode: boolean; survivalRecords: SurvivalRecords; itemRecords: SurvivalRecords; daily?: Daily & { previousMode: ModeId }; records: Record<Variant, Records>; legacy: LegacyRecords };
-type Play = Session & { round: number; target: Hsl; guess: Hsl; results: Result[]; items: ItemId[]; used?: ItemEffect };
+type Play = Session & { round: number; target: Hsl; guess: Hsl; results: Result[]; items: ItemId[]; used: ItemEffect[]; other?: Hsl; side: 0 | 1 };
 type State = (Session & { phase: "ready" }) | (Play & { phase: "memory" | "reproduce" }) | (Play & { phase: "evaluate"; revealed: boolean; offer: ItemId[]; gained?: ItemId })
   | (Session & { phase: "over"; results: Result[]; newRecord: boolean });
 type Action = { type: "select"; mode: ModeId } | { type: "variant"; variant: Variant } | { type: "survival"; survival: boolean } | { type: "items"; itemMode: boolean } | { type: "start"; daily?: Daily; target: Hsl } | { type: "continue"; target?: Hsl }
-  | { type: "memorized" | "revealed" | "reset" | "decline" } | { type: "submit"; rolled: ItemId[] }
+  | { type: "memorized" | "switch" | "revealed" | "reset" | "decline" } | { type: "submit"; rolled: ItemId[] }
   | { type: "use"; index: number; rolls: [number, number]; target: Hsl } | { type: "take"; id: ItemId; replace?: number } | { type: "adjust"; channel: Channel; value: number };
 type Screen = { current: State; incoming?: State; entering?: boolean };
 type ScreenAction = Action | { type: "commit" } | { type: "entered" };
@@ -64,27 +67,30 @@ function reducer(state: State, action: Action): State {
       const mode = action.daily ? "full" : state.mode;
       return {
         ...session(state), mode, daily: action.daily && { ...action.daily, previousMode: state.mode }, phase: "memory",
-        round: 1, target: action.target, guess: initialGuess(mode, action.target), results: [], items: [],
+        round: 1, target: action.target, guess: initialGuess(mode, action.target), results: [], items: [], used: [], side: 0,
       };
     }
     case "memorized":
       return state.phase === "memory" ? { ...state, phase: "reproduce" } : state;
     case "adjust":
       return state.phase === "reproduce" ? { ...state, guess: { ...state.guess, [action.channel]: action.value } } : state;
+    case "switch":
+      return state.phase === "reproduce" && state.other ? { ...state, guess: state.other, other: state.guess, side: state.side ? 0 : 1 } : state;
     case "use": {
-      const id = state.phase === "reproduce" && isItems(state) && !state.used ? state.items[action.index] : undefined;
-      if (!id || state.phase !== "reproduce") return state;
+      const id = state.phase === "reproduce" && isItems(state) ? state.items[action.index] : undefined;
+      if (!id || state.phase !== "reproduce" || !canUseItem(id, state.mode, state.used)) return state;
       const items = state.items.filter((_, index) => index !== action.index);
       const result = evaluateColor(state.mode, state.target, state.guess);
       if (id === "blank") return {
-        ...state, phase: "memory", items, round: state.round + 1, results: [...state.results, { ...result, item: id }],
+        ...state, phase: "memory", items, used: [], other: undefined, side: 0, round: state.round + 1, results: [...state.results, { ...result, items: [...state.used.map(effect => effect.id), id] }],
         target: action.target, guess: initialGuess(state.mode, action.target),
       };
-      return { ...state, items, used: itemEffect(id, { mode: state.mode, target: state.target, guess: state.guess, accuracy: shownAccuracy(result), rolls: action.rolls }) };
+      return { ...state, items, other: id === "diptych" ? state.guess : state.other, used: [...state.used, itemEffect(id, { mode: state.mode, target: state.target, guess: state.guess, accuracy: shownAccuracy(result), rolls: action.rolls, used: state.used })] };
     }
     case "submit": {
       if (state.phase !== "reproduce") return state;
-      const result: Result = { ...evaluateColor(state.mode, state.target, state.guess), item: state.used?.id };
+      const { best, rest } = closerColor(state.mode, state.target, state.guess, state.other);
+      const result: Result = { ...best, rest, items: state.used.map(effect => effect.id) };
       const results = [...state.results, result];
       const size = isItems(state) ? itemOffers(state.mode, results).at(-1)! : 0;
       return { ...state, phase: "evaluate", revealed: false, results, gained: undefined, offer: action.rolled.slice(0, size) };
@@ -92,18 +98,18 @@ function reducer(state: State, action: Action): State {
     case "revealed": {
       if (state.phase !== "evaluate" || state.revealed) return state;
       const [only, another] = state.offer;
-      return only && !another && state.items.length < MAX_ITEMS
+      return only && !another && state.items.length < itemSlots(state.results.length)
         ? { ...state, revealed: true, items: [...state.items, only], offer: [], gained: only } : { ...state, revealed: true };
     }
     case "take": {
       if (state.phase !== "evaluate" || !state.revealed || !state.offer.includes(action.id)) return state;
       const { replace } = action;
-      if (replace === undefined ? state.items.length >= MAX_ITEMS : !state.items[replace]) return state;
+      if (replace === undefined ? state.items.length >= itemSlots(state.results.length) : !state.items[replace]) return state;
       const items = replace === undefined ? [...state.items, action.id] : state.items.map((id, index) => index === replace ? action.id : id);
       return { ...state, items, offer: [], gained: action.id };
     }
     case "decline":
-      return state.phase === "evaluate" && state.revealed && state.items.length >= MAX_ITEMS ? { ...state, offer: [] } : state;
+      return state.phase === "evaluate" && state.revealed && state.items.length >= itemSlots(state.results.length) ? { ...state, offer: [] } : state;
     case "continue": {
       if (state.phase !== "evaluate" || !state.revealed || state.offer.length) return state;
       if (isSurvival(state)) {
@@ -127,7 +133,7 @@ function reducer(state: State, action: Action): State {
           records: newRecord ? { ...state.records, [state.variant]: { ...bucket, [state.mode]: { total: points, completedRounds: state.round } } } : state.records,
         };
       }
-      return action.target ? { ...state, phase: "memory", round: state.round + 1, target: action.target, guess: initialGuess(state.mode, action.target), used: undefined } : state;
+      return action.target ? { ...state, phase: "memory", round: state.round + 1, target: action.target, guess: initialGuess(state.mode, action.target), used: [], other: undefined, side: 0 } : state;
     }
     case "reset":
       return state.phase === "over" ? { ...session(state), phase: "ready", mode: state.daily?.previousMode ?? state.mode, daily: undefined } : state;
@@ -141,15 +147,6 @@ function screenReducer(screen: Screen, action: ScreenAction): Screen {
   const next = reducer(screen.current, action);
   if (next === screen.current) return screen;
   return next.phase === screen.current.phase ? { ...screen, current: next } : { current: screen.current, incoming: next };
-}
-
-function GameSample({ color, kind, surround }: { color?: Hsl; kind: "target" | "guess"; surround?: string }) {
-  return (
-    <div className={`cm-sample${kind === "target" ? " cm-memory-sample" : ""}`} data-surround={surround ? "illusion" : undefined}
-      style={surround ? { "--cm-surround": surround } as CSSProperties : undefined}>
-      {color && <Swatch rgb={renderedRgb(color)} kind={kind} />}
-    </div>
-  );
 }
 
 function MemoryStage({ target, duration, covered, onDone, surround }: { target: Hsl; duration: number; covered: boolean; onDone: () => void; surround?: string }) {
@@ -171,23 +168,12 @@ function MemoryStage({ target, duration, covered, onDone, surround }: { target: 
   );
 }
 
-function Slider({ channel, color, effect, onChange }: { channel: Channel; color: Hsl; effect?: ItemEffect; onChange: (channel: Channel, value: number) => void }) {
-  const { name, max, unit } = CHANNELS[channel];
-  const value = color[channel];
-  return (
-    <div className="cm-slider-row">
-      <label htmlFor={`channel-${channel}`}>{name}</label>
-      <div className="cm-range-wrap">
-      <input className="cm-range" id={`channel-${channel}`} name={channel} type="range" min={0} max={max} step={1}
-        aria-valuetext={`${value}${unit}`} value={value} onChange={event => onChange(channel, event.currentTarget.valueAsNumber)}
-        style={{ "--cm-track": sliderTrack(channel, color) } as CSSProperties} />
-      <SliderMarks channel={channel} effect={effect} />
-      </div>
-    </div>
-  );
+export default function Home() {
+  const code = roomFromSearch(useLocation().search);
+  return code ? <ColorRoom key={code} code={code} /> : <SoloGame />;
 }
 
-export default function Home() {
+function SoloGame() {
   const [{ current: state, incoming, entering }, dispatch] = useReducer(screenReducer, undefined, init);
   const mode = MODES.find(item => item.id === state.mode)!;
   const phase = state.phase;
@@ -195,14 +181,17 @@ export default function Home() {
   const survival = isSurvival(state);
   const itemMode = isItems(state);
   const [replaying, setReplaying] = useState(false);
-  const [motionEnabled, setMotionEnabled] = useState(readMotionEnabled);
-  const [soundEnabled, setSoundEnabled] = useState(readSoundEnabled);
+  const { audio, soundEnabled, reduced, soundControl, motionControl } = useGamePreferences();
   const [nickname, setNickname] = useState(readNickname);
   const [openBoard, setOpenBoard] = useState<Board>();
   const changeNickname = (next: string) => { saveNickname(next); setNickname(next); };
-  const [audio] = useState(() => new ColorAudio());
-  useEffect(() => () => audio.close(), [audio]);
-  const reduced = !motionEnabled;
+  const { search } = useLocation();
+  const invited = !!parseDaily(search);
+  const play = new URLSearchParams(search).get("play");
+  // A shared daily link goes straight to the challenge it carries.
+  const menu = invited || play === "single" ? "single" : play === "multi" ? "multi" : undefined;
+  const [dailyPicked, setDailyPicked] = useState(invited);
+  const format = dailyPicked ? "daily" : state.survival ? "survival" : "rounds";
   const main = useRef<HTMLElement>(null);
   const screenElement = useRef<HTMLDivElement>(null);
   const lastPhase = useRef(phase);
@@ -222,6 +211,14 @@ export default function Home() {
     main.current?.focus({ preventScroll: true });
     if (phase !== "reproduce") window.scrollTo({ top: 0, behavior: "instant" });
   }, [phase]);
+
+  const lastMenu = useRef(menu);
+  useLayoutEffect(() => {
+    if (lastMenu.current === menu) return;
+    lastMenu.current = menu;
+    main.current?.focus({ preventScroll: true });
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }, [menu]);
 
   useLayoutEffect(() => {
     const node = screenElement.current;
@@ -257,8 +254,8 @@ export default function Home() {
     saveSurvivalEnabled(next);
     dispatch({ type: "survival", survival: next });
   };
-  const used = state.phase === "reproduce" ? state.used : undefined;
-  const multiplier = survivalRound ? pointMultiplier(survivalRound, used?.id) : 1;
+  const used = state.phase === "reproduce" ? state.used : [];
+  const multiplier = survivalRound ? pointMultiplier(survivalRound, used.map(effect => effect.id)) : 1;
   const spendItem = (index: number) => {
     if (state.phase !== "reproduce") return;
     if (soundEnabled) audio.unlock();
@@ -280,18 +277,6 @@ export default function Home() {
   const gameTitle = state.daily ? dailyTitle : itemMode ? "아이템전" : survival ? "서바이벌" : "색을 기억하다";
   const graded = state.phase === "ready" ? [] : state.phase === "evaluate" ? state.results.slice(0, -1) : state.results;
   const earned = survival ? survivalScore(graded).points : sum(graded);
-  const soundControl = <button className="cm-preference-toggle" type="button" aria-pressed={soundEnabled} onClick={() => {
-    const next = !soundEnabled;
-    audio.setEnabled(next);
-    saveSoundEnabled(next);
-    setSoundEnabled(next);
-  }}>효과음 <span aria-hidden="true">{soundEnabled ? "켜짐" : "꺼짐"}</span></button>;
-  const motionControl = <button className="cm-preference-toggle" type="button" aria-pressed={motionEnabled} onClick={() => {
-    const next = !motionEnabled;
-    saveMotionEnabled(next);
-    setMotionEnabled(next);
-  }}>연출 <span aria-hidden="true">{motionEnabled ? "켜짐" : "꺼짐"}</span></button>;
-
   return (
     <div className="cm-app" data-effects={reduced ? "off" : "on"}>
       <a className="cm-skip" href="#game">게임으로 바로 가기</a>
@@ -307,69 +292,56 @@ export default function Home() {
             </header>
           )}
           {state.phase === "ready" ? (
-            <div className="cm-ready">
-              <div className="cm-front-title">
-                <h1 id="game-title">색을<br />기억하다</h1>
-                <p>잠깐 본 색을, 기억만으로 재현하세요.</p>
-                <DailyEntry onStart={daily => {
-                  if (soundEnabled) audio.unlock();
-                  dispatch({ type: "start", daily, target: dailyPalette(daily.day)[0]! });
-                }} />
-              </div>
-              <div className="cm-setup">
-                <fieldset className="cm-formats" aria-describedby="format-hint">
-                  <legend className="sr-only">진행 방식</legend>
-                  <div>
-                    {[false, true].map(value => (
-                      <label key={String(value)}>
-                        <input type="radio" className="sr-only" name="format" checked={survival === value} onChange={() => chooseSurvival(value)} />
-                        {value ? "서바이벌" : `${ROUND_COUNT}라운드`}
-                      </label>
-                    ))}
-                  </div>
-                  <p id="format-hint">{survival ? "기준에 못 미치면 끝나요. 잘할수록 더 빨리 어려워지고 점수도 배로 쌓여요." : "다섯 색의 점수를 모두 더해요."}</p>
-                </fieldset>
-                <fieldset className="cm-modes">
-                  <legend>모드 선택</legend>
-                  {MODES.map((item, index) => (
-                    <label key={item.id} className="cm-mode">
-                      <input type="radio" className="sr-only" name="mode" value={item.id} checked={item.id === mode.id}
-                        aria-label={item.name} aria-describedby={`mode-info-${item.id}`} onChange={() => dispatch({ type: "select", mode: item.id })} />
-                      <span className="cm-mode-number" aria-hidden="true">{ordinal(index + 1)}</span>
-                      <span className="cm-mode-copy"><span lang="en">{item.name}</span><small id={`mode-info-${item.id}`}>{item.description}</small></span>
-                      <span className="cm-mode-mark" aria-hidden="true" />
-                    </label>
-                  ))}
-                </fieldset>
-                {survival && (
-                  <button className="cm-illusion-switch" type="button" role="switch" aria-checked={itemMode} aria-label="아이템전" aria-describedby="items-hint"
-                    onClick={() => {
-                      saveItemsEnabled(!itemMode);
-                      dispatch({ type: "items", itemMode: !itemMode });
-                    }}>
-                    <span><strong>아이템전</strong><small id="items-hint">{itemRule(modeId)}.</small></span>
-                    <span className="cm-illusion-toggle" aria-hidden="true"><span>{itemMode ? "켜짐" : "꺼짐"}</span><i /></span>
-                  </button>
-                )}
-                <button className="cm-illusion-switch" type="button" role="switch" aria-checked={illusion} aria-label="착시 모드" aria-describedby="illusion-hint"
-                  onClick={() => {
-                    const next = illusion ? "standard" : "illusion";
-                    saveVariant(next);
-                    dispatch({ type: "variant", variant: next });
-                  }}>
-                  <span><strong>착시 모드</strong><small id="illusion-hint">기억할 때와 맞출 때 배경이 달라져요.</small></span>
-                  <span className="cm-illusion-toggle" aria-hidden="true"><span>{illusion ? "켜짐" : "꺼짐"}</span><i /></span>
-                </button>
-                <div className="cm-ready-actions">
-                  <div className="cm-records">
-                    <p className="cm-record">{survival ? `${illusion ? "착시 " : ""}${itemMode ? "아이템전" : "서바이벌"} 최고 기록` : illusion ? "착시 최고 기록" : "최고 기록"} <strong>{bestLabel || "—"}</strong></p>
-                    {legacy && <p className="cm-record cm-legacy">이전 채점 기록 <strong>{formatPoints(legacy.points / 10)}점</strong></p>}
-                  </div>
-                  <button className="cm-action" onClick={start}>게임 시작</button>
+            <div className="cm-ready" key={menu ?? "main"} data-menu={menu}>
+              {!menu ? <>
+                <div className="cm-front-title">
+                  <h1 id="game-title">색을<br />기억하다</h1>
+                  <p>잠깐 본 색을, 기억만으로 재현하세요.</p>
                 </div>
-                <RankingEntry nickname={nickname} onNickname={changeNickname} onOpen={() => setOpenBoard(survival ? survivalBoard : { kind: "daily", day: dailyDay() })} />
-                <div className="cm-preferences">{soundControl}{motionControl}</div>
-              </div>
+                <nav className="cm-doors" aria-label="플레이 방식">
+                  <Link className="cm-door" to={{ search: "?play=single" }}><strong>싱글</strong><small>혼자 기록에 도전해요</small></Link>
+                  <Link className="cm-door" to={{ search: "?play=multi" }}><strong>멀티</strong><small>친구나 봇과 겨뤄요</small></Link>
+                </nav>
+              </> : <>
+                <div className="cm-front-title">
+                  <Link className="cm-daily-text-button" to={{ search: "" }}>처음으로</Link>
+                  <h1 id="game-title">{menu === "single" ? "싱글" : "멀티"}</h1>
+                </div>
+                {menu === "multi" ? <RoomEntry mode={modeId} variant={variant} /> : (
+                  <div className="cm-setup">
+                    <Choices label="진행 방식" value={format} onChange={next => {
+                      setDailyPicked(next === "daily");
+                      if (next !== "daily") chooseSurvival(next === "survival");
+                    }} options={[["rounds", `${ROUND_COUNT}라운드`], ["survival", "서바이벌"], ["daily", dailyTitle]]} />
+                    {format === "daily" ? <DailyEntry onStart={daily => {
+                      if (soundEnabled) audio.unlock();
+                      dispatch({ type: "start", daily, target: dailyPalette(daily.day)[0]! });
+                    }} /> : <>
+                      <p className="cm-format-hint">{survival ? "기준에 못 미치면 끝나요. 잘할수록 더 빨리 어려워지고 점수도 배로 쌓여요." : "다섯 색의 점수를 모두 더해요."}</p>
+                      <Choices label="모드" value={modeId} onChange={mode => dispatch({ type: "select", mode })} options={MODES.map(item => [item.id, modeNames[item.id]] as const)} />
+                      <p className="cm-format-hint">{mode.description}</p>
+                      {survival && <Switch name="아이템전" hint={`${itemRule(modeId)}. 칸은 ${START_SLOTS}개로 시작해 ${MAX_SLOTS}개까지 늘어요.`} on={itemMode} onChange={next => {
+                        saveItemsEnabled(next);
+                        dispatch({ type: "items", itemMode: next });
+                      }} />}
+                      <Switch name="착시 모드" hint="기억할 때와 맞출 때 배경이 달라져요." on={illusion} onChange={next => {
+                        const variant = next ? "illusion" : "standard";
+                        saveVariant(variant);
+                        dispatch({ type: "variant", variant });
+                      }} />
+                      <div className="cm-ready-actions">
+                        <div className="cm-records">
+                          <p className="cm-record">최고 기록 <strong>{bestLabel || "—"}</strong></p>
+                          {legacy && <p className="cm-record cm-legacy">이전 채점 기록 <strong>{formatPoints(legacy.points / 10)}점</strong></p>}
+                        </div>
+                        <button className="cm-action cm-action--solid" onClick={start}>게임 시작</button>
+                      </div>
+                    </>}
+                    <RankingEntry nickname={nickname} onNickname={changeNickname} onOpen={() => setOpenBoard(format === "survival" ? survivalBoard : { kind: "daily", day: dailyDay() })} />
+                  </div>
+                )}
+              </>}
+              <div className="cm-preferences">{soundControl}{motionControl}</div>
             </div>
           ) : (
             <>
@@ -378,13 +350,14 @@ export default function Home() {
               {state.phase === "reproduce" && (
                 <>
                   <div className="cm-stage-head"><h1 id="game-title">기억한 색을 맞추세요</h1><p>시간 제한 없음</p></div>
-                  {replaying && used?.id === "afterimage"
+                  {replaying && used.some(effect => effect.id === "afterimage")
                     ? <GameSample kind="target" color={state.target} surround={illusion ? illusionSurround(state.round, "memory") : undefined} />
+                    : state.other ? <Diptych color={state.guess} other={state.other} side={state.side} surround={illusion ? illusionSurround(state.round, "reproduce") : undefined} onSwitch={() => dispatch({ type: "switch" })} />
                     : <GameSample kind="guess" color={state.guess} surround={illusion ? illusionSurround(state.round, "reproduce") : undefined} />}
-                  {itemMode && <ItemTray key={state.round} mode={modeId} items={state.items} used={used} onUse={spendItem} />}
+                  {itemMode && <ItemTray key={state.round} mode={modeId} rule={itemRule(modeId)} slots={itemSlots(state.results.length)} items={state.items} used={used} busy={replaying} onUse={spendItem} />}
                   <div className="cm-play-actions" inert={replaying}>
                     <div className="cm-controls" role="group" aria-label="색상 조절">
-                      {mode.channels.map(channel => <Slider key={channel} channel={channel} color={state.guess} effect={used} onChange={changeChannel} />)}
+                      {mode.channels.map(channel => <Slider key={channel} channel={channel} color={state.guess} effects={used} onChange={changeChannel} />)}
                     </div>
                     <button className="cm-action" onClick={() => {
                       if (soundEnabled) audio.unlock();
@@ -397,7 +370,7 @@ export default function Home() {
               {state.phase === "evaluate" && (
                 <ColorResult title={gameTitle} earned={earned} result={state.results[state.results.length - 1]!} mode={state.mode}
                    round={state.round} illusion={illusion} survival={survivalRound} reduced={reduced} audio={audio} soundControl={soundControl} blocked={state.offer.length > 0}
-                  reward={itemMode && <ItemReward offer={state.offer} gained={state.gained} items={state.items} audio={audio}
+                  reward={itemMode && <ItemReward slots={itemSlots(state.results.length)} grew={!!survivalRound && itemSlots(state.results.length) > itemSlots(state.results.length - 1) && survives(state.results.at(-1)!, survivalRound)} offer={state.offer} gained={state.gained} items={state.items} audio={audio}
                     onTake={(id, replace) => dispatch({ type: "take", id, replace })} onDecline={() => dispatch({ type: "decline" })} />} onComplete={revealed}
                   onContinue={() => dispatch({ type: "continue", target: !survival && state.round === ROUND_COUNT ? undefined
                     : state.daily ? dailyPalette(state.daily.day)[state.round] : makeTarget(state.mode, state.target) })} />
@@ -416,7 +389,7 @@ export default function Home() {
                     </div>
                   )}
                    {state.daily && <time className="cm-daily-result-date" dateTime={state.daily.day}>{formatDailyDay(state.daily.day)}</time>}
-                   {board && <RankingSubmit board={board} moves={state.results.map(({ target, guess, item }) => ({ target, guess, item }))}
+                   {board && <RankingSubmit board={board} moves={state.results.map(({ target, guess, items }) => ({ target, guess, items }))}
                      nickname={nickname} onNickname={changeNickname} onOpen={() => setOpenBoard(board)} />}
                    <RoundRecaps results={state.results} mode={state.mode} illusion={illusion} survival={survival} />
                    {!survival && <button className="cm-action" onClick={() => dispatch({ type: "reset" })}>{state.daily ? "시작 화면으로" : "다시 플레이"}</button>}
