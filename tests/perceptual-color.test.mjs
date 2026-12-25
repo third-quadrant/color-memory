@@ -1,17 +1,64 @@
+import { ITEM_IDS, itemEffect, offerSize, rollItems } from "../src/lib/color-items.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { exposureMs, formatAccuracy } from "../src/lib/color-game.ts";
+import { channelDifferencePercent, exposureMs, formatAccuracy, initialGuess, makeTarget } from "../src/lib/color-game.ts";
+import { dailyDay, dailyLink, dailyPalette, parseDaily } from "../src/lib/color-daily.ts";
+import { illusionSurround, readVariant, saveVariant } from "../src/lib/color-illusion.ts";
 import { scoreDigitFrame, scoreRevealProgress } from "../src/lib/color-motion.ts";
 import {
   deltaE00, distanceToAccuracy, evaluateColor, highestMilestone, interpolateColor, oklchChroma,
   renderedRgb, revealStartColor, rgbCss, rgbHex, sameRgb, toLab,
 } from "../src/lib/perceptual-color.ts";
-import { LEGACY_KEY, PREVIOUS_RECORD_KEY, RECORD_KEY, readLegacyRecords, readPreviousRecords, readRecords, writeRecords } from "../src/lib/color-records.ts";
+import { itemOffers, readSurvivalRecords, shownAccuracy, survivalExposureMs, survivalRounds, survivalScore, survivalThreshold, survives, writeSurvivalRecord } from "../src/lib/color-survival.ts";
+import { boardId, cleanNickname, gradeRun, parseBoard, rankableDay } from "../src/lib/color-ranking.ts";
+import { LEGACY_KEY, PREVIOUS_RECORD_KEY, RECORD_KEY, readGameRecords, readLegacyRecords, readPreviousRecords, readRecords, writeGameRecord, writeRecords } from "../src/lib/color-records.ts";
 
 test("swatch HEX rounds normalized RGB to six uppercase digits without changing scoring precision", () => {
   assert.equal(rgbHex([0, .5, 1]), "#0080FF");
   assert.equal(rgbHex(renderedRgb({h:180,s:60,l:50})), "#33CCCC");
   assert.equal(rgbHex([0, 1 / 255, 15 / 255]), "#00010F");
+});
+
+test("the daily puzzle changes at Seoul midnight and keeps its version-one colors", () => {
+  assert.equal(dailyDay(new Date("2026-12-20T14:59:59.999Z")), "2026-12-20");
+  assert.equal(dailyDay(new Date("2026-12-20T15:00:00.000Z")), "2026-12-21");
+  const day = "2026-12-20";
+  assert.deepEqual(dailyPalette(day), [
+    { h: 90, s: 83, l: 45 }, { h: 276, s: 36, l: 44 }, { h: 176, s: 44, l: 43 },
+    { h: 295, s: 46, l: 47 }, { h: 181, s: 93, l: 52 },
+  ]);
+  assert.notDeepEqual(dailyPalette(day), dailyPalette("2026-12-21"));
+});
+
+test("daily invitations preserve subpaths and ignore old score parameters", () => {
+  const url = new URL(dailyLink("https://example.com/color-memory/?score=41235#game", "2028-02-29"));
+  assert.equal(url.pathname, "/color-memory/");
+  assert.equal(url.hash, "");
+  assert.equal(url.searchParams.has("score"), false);
+  assert.deepEqual(parseDaily(url.search), { day: "2028-02-29" });
+  assert.deepEqual(parseDaily("?daily=1&day=2028-02-29&score=41235"), { day: "2028-02-29" });
+  assert.equal(parseDaily("?daily=1&day=2027-02-29"), undefined);
+  assert.equal(parseDaily("?daily=2&day=2028-02-29"), undefined);
+});
+
+test("monochrome targets and guesses keep the same tint while grading only Lab lightness", () => {
+  const target = makeTarget("mono", undefined, () => .4);
+  const guess = { ...initialGuess("mono", target), l: 65 };
+  assert.ok(target.s > 0);
+  assert.deepEqual(guess, { ...target, l: 65 });
+  const result = evaluateColor("mono", target, { ...guess, h: 180, s: 0 });
+  assert.deepEqual(result.guess, guess);
+  assert.deepEqual(result.guessRgb, renderedRgb(guess));
+  assert.equal(result.distance, Math.abs(toLab(renderedRgb(target))[0] - toLab(renderedRgb(guess))[0]));
+});
+
+test("round details preserve the sign of each slider difference and take the short hue arc", () => {
+  assert.equal(channelDifferencePercent("h", 350, 8), 5);
+  assert.equal(channelDifferencePercent("h", 8, 350), -5);
+  assert.equal(channelDifferencePercent("h", 0, 180), 50);
+  assert.equal(channelDifferencePercent("l", 61, 44), -17);
+  assert.equal(channelDifferencePercent("s", 70, 92), 22);
+  assert.equal(channelDifferencePercent("s", 50, 50), 0);
 });
 
 test("score digits scroll only on their own increment and land without leading zeros", () => {
@@ -120,7 +167,7 @@ test("target reveal starts at a third color, including neutral submissions and e
       assert.ok(!sameRgb(origin, result.guessRgb) && !sameRgb(origin, result.targetRgb));
       assert.ok(!sameRgb(renderedRgb(mid), origin) && !sameRgb(renderedRgb(mid), result.targetRgb));
       assert.deepEqual(renderedRgb(interpolateColor(mode, start, result.target, 1)), result.targetRgb);
-      if (mode === "mono") assert.equal(mid.s, 0);
+      if (mode === "mono") assert.deepEqual([mid.h, mid.s], [target.h, target.s]);
       if (mode === "saturation") assert.deepEqual([mid.h, mid.l], [target.h, target.l]);
     }
   }
@@ -146,7 +193,7 @@ test("mode isolation, fractional points, and one shared interpolation endpoint",
     assert.equal(rgbCss(renderedRgb(interpolateColor(mode,result.guess,result.target,1))),rgbCss(result.targetRgb));
     const mid = interpolateColor(mode,result.guess,result.target,.5);
     if (mode === "full") assert.deepEqual(mid,{h:0,s:50,l:45});
-    if (mode === "mono") assert.deepEqual(mid,{h:0,s:0,l:40});
+    if (mode === "mono") assert.deepEqual(mid,{h:1,s:70,l:40});
     if (mode === "saturation") assert.deepEqual(mid,{h:1,s:50,l:50});
   }
   assert.deepEqual([79,80,90,95,100].map(a=>highestMilestone(a,false)),[0,80,90,95,95]);
@@ -235,4 +282,259 @@ test("old raw data remains byte-for-byte unchanged; persist only valid precise n
   Object.defineProperty(globalThis,"localStorage",{configurable:true,get(){throw Error("blocked");}});
   assert.deepEqual(readRecords(),{});
   assert.doesNotThrow(()=>writeRecords({full:entry}));
+});
+
+test("illusion and colored monochrome records don't change the older record bucket", () => {
+  const old = JSON.stringify({ scoring: "perceptual-v2", modes: { full: {total: 303, completedRounds: 5}, mono: {total: 482, completedRounds: 5} } });
+  const data = new Map([[RECORD_KEY, old]]);
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {getItem: key => data.get(key), setItem: (key, value) => data.set(key, value)} });
+  assert.equal(readVariant(), "standard");
+  saveVariant("illusion");
+  assert.equal(readVariant(), "illusion");
+  for (let round = 1; round <= 5; round++) assert.notEqual(illusionSurround(round, "memory"), illusionSurround(round, "reproduce"));
+  assert.equal(readGameRecords("standard").mono, undefined);
+  writeGameRecord("standard", "mono", 208);
+  writeGameRecord("illusion", "mono", 349);
+  writeGameRecord("illusion", "mono", 200);
+  writeGameRecord("illusion", "full", 238);
+  assert.equal(readGameRecords("standard").full.total, 303);
+  assert.equal(readGameRecords("standard").mono.total, 208);
+  assert.equal(readGameRecords("illusion").mono.total, 349);
+  assert.equal(readGameRecords("illusion").full.total, 238);
+  assert.equal(data.get(RECORD_KEY), old);
+});
+
+const graded = accuracy => ({ exact: false, accuracy });
+test("survival judges the displayed score and climbs faster after three strong rounds", () => {
+  for (let level = 1; level < 40; level++) {
+    assert.ok(survivalThreshold(level + 1) >= survivalThreshold(level));
+    assert.ok(survivalExposureMs(level + 1) <= survivalExposureMs(level));
+  }
+  assert.deepEqual([survivalThreshold(1), survivalThreshold(40), survivalExposureMs(1), survivalExposureMs(40)], [40, 95, 4000, 500]);
+  assert.equal(shownAccuracy(graded(99.9)), 99);
+  const [first] = survivalRounds([]);
+  assert.equal(survives(graded(39.5), first), true);
+  assert.equal(survives(graded(39.49), first), false);
+  const levels = values => survivalRounds(values.map(graded)).map(round => round.level);
+  assert.deepEqual(levels([69, 80, 80, 80]), [1, 2, 3, 4, 7]);
+  assert.deepEqual(levels([70, 75, 72, 71, 60]), [1, 2, 3, 5, 7, 8]);
+  assert.deepEqual(levels([95, 95, 95]), [1, 2, 3, 7]);
+});
+
+test("survival points reward reaching the same difficulty equally, and losing rounds earn nothing", () => {
+  assert.deepEqual(survivalScore([80, 80, 80, 80, 50].map(graded)), { points: 80 * 6, rounds: 4 });
+  // Six levels each: four quick rounds against six slow ones at a lower accuracy.
+  assert.deepEqual(survivalScore([69, 69, 69, 69, 69, 69, 0].map(graded)), { points: 69 * 6, rounds: 6 });
+});
+
+test("survival keeps the best points in its own bucket", () => {
+  const data = new Map([[RECORD_KEY, "untouched"], ["color-memory.records.survival.v1", '{"standard":{"full":12}}']]);
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value)} });
+  assert.deepEqual(readSurvivalRecords(), { standard: {}, illusion: {} });
+  writeSurvivalRecord("standard", "full", { points: 700, rounds: 7 });
+  writeSurvivalRecord("standard", "full", { points: 650, rounds: 9 });
+  writeSurvivalRecord("illusion", "mono", { points: 400, rounds: 4 });
+  assert.deepEqual(readSurvivalRecords(), { standard: { full: { points: 700, rounds: 7 } }, illusion: { mono: { points: 400, rounds: 4 } } });
+  assert.equal(data.get(RECORD_KEY), "untouched");
+});
+
+test("ranking regrades submitted colors and rejects edited or unfinished runs", () => {
+  const target = { h: 200, s: 60, l: 50 }, miss = { h: 20, s: 0, l: 100 };
+  const board = { kind: "survival", mode: "full", variant: "standard" };
+  const hit = { target, guess: target };
+  assert.deepEqual(gradeRun(board, [hit, hit, { target, guess: miss }]), { points: 200, rounds: 2 });
+  assert.equal(gradeRun(board, [hit, hit]), undefined);
+  assert.equal(gradeRun(board, [{ target, guess: miss }, hit]), undefined);
+  assert.equal(gradeRun(board, [{ target: { ...target, l: 99 }, guess: target }, { target, guess: miss }]), undefined);
+  const daily = { kind: "daily", day: "2026-12-24" };
+  const moves = dailyPalette(daily.day).map(color => ({ target: color, guess: color }));
+  assert.deepEqual(gradeRun(daily, moves), { points: 500, rounds: 5 });
+  assert.equal(gradeRun(daily, [...moves.slice(1), moves[0]]), undefined);
+  assert.equal(rankableDay("2026-12-23", Date.parse("2026-12-23T15:59:00Z")), true);
+  assert.equal(rankableDay("2026-12-23", Date.parse("2026-12-23T16:01:00Z")), false);
+  assert.equal(cleanNickname("  김  민지 "), "김 민지");
+  for (const name of ["김", "가나다라마바사아자차카", "<b>", "민지\u200b", 3]) assert.equal(cleanNickname(name), undefined);
+});
+
+test("items change only the rounds they were used in", () => {
+  const withItem = (accuracy, ...items) => ({ exact: false, accuracy, items });
+  assert.deepEqual(survivalScore([90, 90].map(graded).concat(withItem(90, "gilding"), withItem(10, "overpaint"), withItem(99, "blank"), graded(5))), { points: 90 * 4, rounds: 3 });
+  assert.deepEqual(survivalScore([withItem(20, "gilding")]), { points: 0, rounds: 0 });
+  const rounds = survivalRounds([graded(95), graded(95), graded(95), withItem(0, "blank"), graded(95)]);
+  assert.deepEqual(rounds.map(round => round.step), [1, 1, 1, 4, 1, 4]);
+  assert.equal(survivalRounds([withItem(90, "exposure")])[1].exposureMs, survivalExposureMs(2) * 2);
+  assert.deepEqual([79, 80, 94, 95, 100].map(offerSize), [0, 1, 1, 2, 2]);
+});
+
+test("item rolls and hints stay honest in every mode", () => {
+  const seen = new Set();
+  for (let index = 0; index < 3000; index++) {
+    const [a, b] = rollItems("full");
+    assert.notEqual(a, b);
+    seen.add(a);
+    assert.ok(!rollItems("mono").includes("sample") && !rollItems("saturation").includes("sample"));
+    const target = { h: index % 360, s: index % 101, l: (index * 7) % 101 };
+    const range = itemEffect("outline", { mode: "full", target, guess: target, accuracy: 0, rolls: [Math.random(), Math.random()] });
+    assert.ok(range.from >= 0 && range.from <= target[range.channel] && target[range.channel] <= range.to && range.to <= (range.channel === "h" ? 359 : 100));
+  }
+  assert.equal(seen.size, ITEM_IDS.length);
+  const base = { target: { h: 350, s: 20, l: 50 }, guess: { h: 10, s: 60, l: 50 }, accuracy: 0, rolls: [0, 0] };
+  assert.deepEqual(itemEffect("vanishing", { mode: "full", ...base }).directions, { h: 1, s: -1, l: 0 });
+  assert.equal(itemEffect("outline", { mode: "mono", ...base }).channel, "l");
+  assert.equal(itemEffect("outline", { mode: "saturation", ...base }).channel, "s");
+});
+
+test("item runs are ranked apart and need items that were earned", () => {
+  const target = { h: 200, s: 60, l: 50 }, hit = { target, guess: target }, miss = { target, guess: { h: 20, s: 0, l: 100 } };
+  const plain = { kind: "survival", mode: "full", variant: "standard" }, items = { ...plain, items: true };
+  assert.deepEqual(gradeRun(items, [hit, { ...hit, item: "gilding" }, miss]), { points: 300, rounds: 2 });
+  assert.deepEqual(gradeRun(items, [hit, { ...miss, item: "overpaint" }, miss]), { points: 100, rounds: 1 });
+  assert.equal(gradeRun(plain, [hit, { ...hit, item: "gilding" }, miss]), undefined);
+  assert.equal(gradeRun(items, [{ ...hit, item: "gilding" }, miss]), undefined);
+  assert.equal(gradeRun(items, [hit, { ...miss, item: "overpaint" }, { ...miss, item: "blank" }, miss]), undefined);
+  assert.equal(gradeRun(items, [hit, { ...hit, item: "nope" }, miss]), undefined);
+  assert.equal(gradeRun({ ...items, mode: "mono" }, [hit, { ...hit, item: "sample" }, miss]), undefined);
+  assert.equal(boardId(parseBoard("survival:full:standard:items")), "survival:full:standard:items");
+  assert.equal(boardId(parseBoard("survival:full:standard")), "survival:full:standard");
+  assert.equal(parseBoard("survival:full:standard:other"), undefined);
+});
+
+test("item records never touch plain survival records", () => {
+  const data = new Map();
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) } });
+  writeSurvivalRecord("standard", "full", { points: 900, rounds: 5 }, true);
+  assert.deepEqual(readSurvivalRecords(), { standard: {}, illusion: {} });
+  assert.equal(readSurvivalRecords(true).standard.full.points, 900);
+});
+
+test("full color pays an item once 200 points build up without one", () => {
+  const offers = (mode, scores) => itemOffers(mode, scores.map(score => typeof score === "number" ? graded(score) : { exact: false, ...score }));
+  assert.deepEqual(offers("full", [65, 65, 65, 65]), [0, 0, 0, 1]);
+  assert.deepEqual(offers("full", [66, 67, 67, 66]), [0, 0, 1, 0]);
+  assert.deepEqual(offers("mono", [66, 67, 67, 66]), [0, 0, 0, 0]);
+  assert.deepEqual(offers("full", [66, 80, 67, 67, 67]), [0, 1, 0, 0, 1]);
+  assert.deepEqual(offers("full", [75, 95, 75, 75, 75]), [0, 2, 0, 1, 0]);
+  assert.deepEqual(offers("full", [66, 67, { accuracy: 99, items: ["blank"] }, 67]), [0, 0, 0, 1]);
+  assert.deepEqual(offers("full", [66, 67, 67, 10]), [0, 0, 1, 0]);
+});
+
+test("bots land near their level, get worse under attack and repeat for the same seed", async () => {
+  const { BOT_LEVEL_IDS, botGuess, seededRandom } = await import("../src/lib/color-bot.ts");
+  const { makeTarget, MODES } = await import("../src/lib/color-game.ts");
+  const { evaluateColor } = await import("../src/lib/perceptual-color.ts");
+  const turn = { round: 1, attacks: [], exposed: false, hints: 0, illusion: false };
+  for (const { id: mode } of MODES) {
+    const average = (level, extra = {}) => {
+      let sum = 0;
+      for (let index = 0; index < 200; index++) {
+        const random = seededRandom(`${mode}:${index}`);
+        const target = makeTarget(mode, undefined, random);
+        const guess = botGuess(level, { ...turn, mode, target, ...extra }, random);
+        for (const channel of ["h", "s", "l"]) assert.ok(Number.isInteger(guess[channel]) && guess[channel] >= 0 && guess[channel] <= (channel === "h" ? 360 : 100));
+        sum += evaluateColor(mode, target, guess).accuracy;
+      }
+      return sum / 200;
+    };
+    const [easy, normal, expert] = BOT_LEVEL_IDS.map(level => average(level));
+    console.log(mode, Math.round(easy), Math.round(normal), Math.round(expert));
+    assert.ok(easy + 8 < normal && normal + 8 < expert && expert < 97);
+    assert.ok(average("normal", { attacks: ["croquis", "aperture"] }) + 8 < normal);
+  }
+  const target = { h: 200, s: 60, l: 45 };
+  const once = () => botGuess("normal", { ...turn, mode: "full", target }, seededRandom("same"));
+  assert.deepEqual(once(), once());
+});
+
+test("several items in one round add up, and only as many as were earned", () => {
+  const items = parseBoard("survival:full:standard:items");
+  const target = { h: 200, s: 60, l: 50 };
+  const hit = { target, guess: target }, miss = { target, guess: { h: 20, s: 60, l: 50 } };
+  assert.deepEqual(gradeRun(items, [hit, hit, { ...hit, items: ["gilding", "exposure"] }, miss]), { points: 400, rounds: 3 });
+  assert.equal(gradeRun(items, [hit, { ...hit, items: ["gilding", "exposure"] }, miss]), undefined);
+  assert.equal(gradeRun(items, [hit, hit, { ...hit, items: ["gilding", "gilding"] }, miss]), undefined);
+  assert.deepEqual(gradeRun(items, [hit, { ...hit, item: "gilding" }, miss]), gradeRun(items, [hit, { ...hit, items: ["gilding"] }, miss]));
+});
+
+test("a second hint of the same kind opens another value, and stops when none is left", async () => {
+  const { canUseItem } = await import("../src/lib/color-items.ts");
+  const base = { mode: "full", target: { h: 200, s: 60, l: 50 }, guess: { h: 0, s: 50, l: 50 }, accuracy: 10, rolls: [.9, .5] };
+  const used = [];
+  for (let count = 0; count < 3; count++) { assert.ok(canUseItem("sample", "full", used)); used.push(itemEffect("sample", { ...base, used })); }
+  assert.equal(new Set(used.map(effect => effect.channel)).size, 3);
+  assert.equal(canUseItem("sample", "full", used), false);
+  assert.equal(canUseItem("outline", "full", used), false);
+  assert.ok(canUseItem("study", "full", [{ id: "study", accuracy: 3 }]));
+  assert.equal(canUseItem("gilding", "full", [{ id: "gilding" }]), false);
+});
+
+test("critique follows distance along the slider, and is wrong by one step at most", () => {
+  const base = { mode: "full", accuracy: 0 };
+  const advice = (target, guess, rolls = [.25, 0]) => itemEffect("critique", { ...base, target, guess, rolls }).advice;
+  const target = { h: 200, s: 50, l: 50 };
+  // .25, .868 and .486 are all above the share that is wrong.
+  assert.deepEqual(advice(target, { h: 192, s: 47, l: 53 }), { h: 0, s: 0, l: 0 });
+  assert.deepEqual(advice(target, { h: 180, s: 60, l: 40 }), { h: 1, s: -1, l: 1 });
+  assert.deepEqual(advice(target, { h: 130, s: 75, l: 30 }), { h: 2, s: -2, l: 2 });
+  assert.deepEqual(advice(target, { h: 10, s: 90, l: 10 }), { h: 3, s: -3, l: 3 });
+  assert.equal(advice({ ...target, h: 358 }, { ...target, h: 3 }).h, 0);
+  let wrong = 0;
+  for (let index = 0; index < 6000; index++) {
+    const guess = { h: index * 7 % 360, s: index * 3 % 101, l: index % 101 };
+    const honest = advice(target, guess), heard = advice(target, guess, [Math.random(), Math.random()]);
+    for (const channel of ["h", "s", "l"]) {
+      if (heard[channel] !== honest[channel]) wrong++;
+      assert.equal(Math.abs(heard[channel] - honest[channel]) <= 1, true);
+      assert.ok(heard[channel] * honest[channel] >= 0);
+    }
+  }
+  assert.ok(Math.abs(wrong / 18000 - .2) < .02, String(wrong / 18000));
+});
+
+test("a signature pays triple from 90 and nothing below it, and never shares a round", async () => {
+  const { roomPoints } = await import("../src/lib/color-room.ts");
+  const { roundPoints, survives } = await import("../src/lib/color-survival.ts");
+  assert.deepEqual([[90, ["signature"]], [89, ["signature"]], [89, ["gilding"]], [50, []]].map(([shown, items]) => roomPoints(shown, items)), [270, 0, 178, 50]);
+  const { canUseItem } = await import("../src/lib/color-items.ts");
+  const { botItems } = await import("../src/lib/color-bot.ts");
+  assert.ok(canUseItem("signature", "full", []));
+  assert.equal(canUseItem("signature", "full", [{ id: "exposure" }]), false);
+  assert.equal(canUseItem("study", "full", [{ id: "signature" }]), false);
+  for (let index = 0; index < 300; index++) {
+    for (const [level, odds] of [["easy", .25], ["normal", .15], ["expert", .5]]) {
+      const roll = index / 300;
+      const items = botItems(level, ["study", "signature", "gilding"], () => roll);
+      assert.equal(items.includes("signature"), roll < odds);
+      assert.ok(!items.includes("signature") || items.length === 1);
+    }
+  }
+  const board = { kind: "survival", mode: "full", variant: "standard", items: true };
+  const target = { h: 200, s: 60, l: 50 }, hit = { target, guess: target }, miss = { target, guess: { h: 20, s: 95, l: 0 } };
+  assert.ok(gradeRun(board, [hit, hit, { ...hit, items: ["signature"] }, miss]));
+  assert.equal(gradeRun(board, [hit, hit, { ...hit, items: ["study", "signature"] }, miss]), undefined);
+  const round = { level: 1, step: 2, threshold: 40, exposureMs: 1 };
+  const signed = accuracy => ({ exact: false, accuracy, items: ["signature"] });
+  assert.equal(roundPoints(signed(95), round), 570);
+  assert.equal(roundPoints(signed(60), round), 0);
+  assert.equal(survives(signed(60), round), true);
+});
+
+test("the closer of two colors counts", async () => {
+  const { closerColor } = await import("../src/lib/perceptual-color.ts");
+  const target = { h: 200, s: 60, l: 50 }, near = { h: 205, s: 60, l: 50 }, far = { h: 20, s: 60, l: 50 };
+  assert.equal(closerColor("full", target, far, near).color, near);
+  assert.equal(closerColor("full", target, near, far).color, near);
+  assert.equal(closerColor("full", target, far).rest, undefined);
+});
+
+test("survival item slots grow every four rounds up to six, and rooms hold five", async () => {
+  const { itemSlots } = await import("../src/lib/color-items.ts");
+  const { fillHand } = await import("../src/lib/color-room.ts");
+  assert.deepEqual([0, 3, 4, 7, 8, 12, 16, 40].map(itemSlots), [2, 2, 3, 3, 4, 5, 6, 6]);
+  assert.equal(fillHand(["study", "study", "study", "study"], ["study", "study"]).length, 5);
+  const board = { kind: "survival", mode: "full", variant: "standard", items: true };
+  const target = { h: 200, s: 60, l: 50 }, hit = { target, guess: target }, miss = { target, guess: { h: 20, s: 95, l: 0 } };
+  const saved = (rounds, count) => gradeRun(board, [...Array(rounds).fill(hit), { ...hit, items: Array(count).fill("study") }, miss]);
+  assert.ok(saved(16, 6));
+  assert.equal(saved(12, 6), undefined);
+  assert.ok(saved(12, 5));
 });

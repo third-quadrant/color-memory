@@ -1,10 +1,13 @@
 import { MAX_TOTAL, MODES, ROUND_COUNT, type ModeId } from "./color-game.ts";
+import type { Variant } from "./color-illusion.ts";
 
 export type Records = Partial<Record<ModeId, { total: number; completedRounds: number }>>;
 export type LegacyRecords = Partial<Record<ModeId, { points: number; round: number }>>;
 export const LEGACY_KEY = "color-memory.records.v1";
 export const PREVIOUS_RECORD_KEY = "color-memory.records.perceptual.v1";
 export const RECORD_KEY = "color-memory.records.perceptual.v2";
+const TINTED_RECORD_KEY = "color-memory.records.tinted.v1";
+const ILLUSION_RECORD_KEY = "color-memory.records.illusion.v1";
 
 function object(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -45,15 +48,31 @@ function readPerceptualRecords(key: string, scoring: string): Records {
 export const readRecords = () => readPerceptualRecords(RECORD_KEY, "perceptual-v2");
 export const readPreviousRecords = () => readPerceptualRecords(PREVIOUS_RECORD_KEY, "perceptual-v1");
 
-export function writeRecords(records: Records) {
+function writePerceptualRecords(key: string, scoring: string, records: Records) {
   try {
-    const modes = readRecords();
+    const modes = readPerceptualRecords(key, scoring);
     for (const { id } of MODES) {
       const entry = records[id];
       if (entry && entry.total > (modes[id]?.total ?? -1)) modes[id] = entry;
     }
-    localStorage.setItem(RECORD_KEY, JSON.stringify({ scoring: "perceptual-v2", modes }));
+    localStorage.setItem(key, JSON.stringify({ scoring, modes }));
   } catch {
     // If local storage is blocked, the active game and its in-memory records still work.
   }
+}
+
+export const writeRecords = (records: Records) => writePerceptualRecords(RECORD_KEY, "perceptual-v2", records);
+
+export function readGameRecords(variant: Variant): Records {
+  if (variant === "illusion") return readPerceptualRecords(ILLUSION_RECORD_KEY, "illusion-v1");
+  const { full, saturation } = readRecords();
+  const { mono } = readPerceptualRecords(TINTED_RECORD_KEY, "tinted-v1");
+  return { full, saturation, mono };
+}
+
+export function writeGameRecord(variant: Variant, mode: ModeId, total: number) {
+  const record = { [mode]: { total, completedRounds: ROUND_COUNT } };
+  if (variant === "illusion") writePerceptualRecords(ILLUSION_RECORD_KEY, "illusion-v1", record);
+  else if (mode === "mono") writePerceptualRecords(TINTED_RECORD_KEY, "tinted-v1", record);
+  else writeRecords(record);
 }

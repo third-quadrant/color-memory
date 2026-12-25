@@ -7,10 +7,11 @@ import tailwindcss from "@tailwindcss/vite";
 export default defineConfig(({ mode }) => ({
   base: mode === "github-pages" ? "/color-memory/" : "/",
   plugins: [react(), tailwindcss(), {
-    name: "github-pages-link-preview",
+    name: "public-link-preview",
     transformIndexHtml() {
-      if (mode !== "github-pages") return;
-      const url = "https://third-quadrant.github.io/color-memory/";
+      const url = mode === "github-pages" ? "https://third-quadrant.github.io/color-memory/"
+        : mode === "production" ? "https://color.baze.cloud/" : undefined;
+      if (!url) return;
       return [
         { tag: "meta", attrs: { property: "og:url", content: url } },
         { tag: "meta", attrs: { property: "og:image", content: `${url}og.png` } },

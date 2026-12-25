@@ -3,6 +3,8 @@ import { Hono } from "hono";
 import { inquiryStatus, settings } from "../src/content";
 import { canMove } from "../src/lib/status";
 import { type Bindings, bad, clean, describeError, ownerOnly, rateLimited } from "./lib";
+import ranking from "./ranking";
+import rooms from "./rooms";
 import { mountSettings } from "./settings";
 
 const app = new Hono<{ Bindings: Bindings }>().basePath("/api");
@@ -14,6 +16,9 @@ app.use("*", async (c, next) => {
 });
 
 app.get("/health", c => c.json({ ok: true }));
+
+app.route("/ranking", ranking);
+app.route("/rooms", rooms);
 
 app.get("/admin/summary", ownerOnly, c => c.json({ ok: true }));
 

@@ -1,5 +1,5 @@
 import { HSL, Lab, OKLCH, deltaE2000, sRGB, to, type Coords } from "colorjs.io/fn";
-import type { Hsl, ModeId } from "./color-game";
+import type { Hsl, ModeId } from "./color-game.ts";
 
 // Gamma-encoded sRGB. The same normalized coordinates feed CSS, Lab/OKLCH, and equality.
 export type RGB = readonly [number, number, number];
@@ -25,7 +25,7 @@ export const deltaE00 = (a: Coords, b: Coords) => deltaE2000({ space: Lab, coord
 export const oklchChroma = (rgb: RGB) => rgb[0] === rgb[1] && rgb[1] === rgb[2] ? 0 : Number(to({ space: sRGB, coords: [...rgb] }, OKLCH).coords[1]);
 
 function inMode(mode: ModeId, target: Hsl, guess: Hsl): [Hsl, Hsl] {
-  if (mode === "mono") return [{ h: 0, s: 0, l: target.l }, { h: 0, s: 0, l: guess.l }];
+  if (mode === "mono") return [target, { ...target, l: guess.l }];
   if (mode === "saturation") return [target, { ...target, s: guess.s }];
   return [target, guess];
 }
@@ -53,6 +53,13 @@ export function distanceToAccuracy(mode: ModeId, distance: number, exact: boolea
 // One accuracy point is one game point; summing this value never uses the rounded label.
 export const accuracyToPoints = (accuracy: number) => accuracy;
 
+/** With two colors made, the closer one counts. */
+export function closerColor(mode: ModeId, target: Hsl, guess: Hsl, other?: Hsl) {
+  const first = evaluateColor(mode, target, guess);
+  const second = other && evaluateColor(mode, target, other);
+  return second && second.accuracy > first.accuracy ? { best: second, rest: first, color: other } : { best: first, rest: second, color: guess };
+}
+
 export function evaluateColor(mode: ModeId, target: Hsl, guess: Hsl) {
   const [modeTarget, modeGuess] = inMode(mode, target, guess);
   const targetRgb = renderedRgb(modeTarget);
@@ -66,11 +73,10 @@ export function evaluateColor(mode: ModeId, target: Hsl, guess: Hsl) {
 }
 
 export function revealStartColor(mode: ModeId, { target, targetRgb, guessRgb }: Pick<ReturnType<typeof evaluateColor>, "target" | "targetRgb" | "guessRgb">): Hsl {
-  // The reveal has its own neutral starting swatch, never a copy of the submission.
-  // Use another neutral preset if the default would look too close to either swatch.
+  // Start from a third swatch, staying on the active channel for single-channel modes.
   const candidates = mode === "saturation"
     ? [0, 30, 65, 100].map(s => ({ ...target, s }))
-    : [50, 28, 72, 15, 85].map(l => ({ h: target.h, s: 0, l }));
+    : [50, 28, 72, 15, 85].map(l => ({ h: target.h, s: mode === "mono" ? target.s : 0, l }));
   const gap = (a: RGB, b: RGB) => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2]));
   let best = candidates[0]!;
   let bestGap = -1;
@@ -87,7 +93,7 @@ export function interpolateColor(mode: ModeId, source: Hsl, target: Hsl, progres
   if (progress >= 1) return target;
   if (progress <= 0) return source;
   const lerp = (a: number, b: number) => a + (b - a) * progress;
-  if (mode === "mono") return { h: 0, s: 0, l: lerp(source.l, target.l) };
+  if (mode === "mono") return { ...target, l: lerp(source.l, target.l) };
   if (mode === "saturation") return { ...target, s: lerp(source.s, target.s) };
   const shortHue = ((wrapHue(target.h) - wrapHue(source.h) + 540) % 360) - 180;
   return { h: wrapHue(source.h + shortHue * progress), s: lerp(source.s, target.s), l: lerp(source.l, target.l) };

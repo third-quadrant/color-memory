@@ -38,21 +38,13 @@ export function playTimeline(duration: number, update: (progress: number) => voi
   return stop;
 }
 
-const motionQuery = () => window.matchMedia("(prefers-reduced-motion: reduce)");
-export const systemReducesMotion = () => motionQuery().matches;
-export function watchMotionPreference(onChange: () => void) {
-  const query = motionQuery();
-  query.addEventListener("change", onChange);
-  return () => query.removeEventListener("change", onChange);
-}
 const MOTION_KEY = "color-memory.effects.v1";
-export function readMotionOverride() {
-  try { return localStorage.getItem(MOTION_KEY) === "on"; } catch { return false; }
+export function readMotionEnabled() {
+  try { return localStorage.getItem(MOTION_KEY) !== "off"; } catch { return true; }
 }
-export function saveMotionOverride(on: boolean) {
+export function saveMotionEnabled(on: boolean) {
   try {
-    if (on) localStorage.setItem(MOTION_KEY, "on");
-    else localStorage.removeItem(MOTION_KEY);
+    localStorage.setItem(MOTION_KEY, on ? "on" : "off");
   } catch { /* The current session still respects the choice. */ }
 }
 // Starts at a measured pace and decelerates continuously to zero. Both the score

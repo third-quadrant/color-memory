@@ -1,4 +1,7 @@
-type Sound = "tick" | 0 | 80 | 90 | 95 | 100;
+import type { HandId } from "./color-room";
+import { playItemSound } from "./item-audio";
+
+type Sound = "tick" | "fail" | 0 | 80 | 90 | 95 | 100;
 type Voice = readonly [frequency: number, delay: number, duration: number];
 
 // Soft, short transients for counting; progressively richer phrases on lock.
@@ -6,6 +9,7 @@ const cues: Record<Exclude<Sound, "tick" | 0>, readonly Voice[]> = {
   80: [[523.25, 0, .19]],
   90: [[523.25, 0, .18], [698.46, .09, .25]],
   95: [[523.25, 0, .18], [659.25, .08, .22], [783.99, .16, .31]],
+  fail: [[311.13, 0, .2], [233.08, .13, .24], [155.56, .28, .5]],
   100: [[523.25, 0, .25], [783.99, .08, .26], [1046.5, .17, .43], [1318.51, .17, .34]],
 };
 
@@ -64,6 +68,10 @@ export class ColorAudio {
       osc.start(time);
       osc.stop(time + duration + .008);
     }
+  };
+
+  playItem = (id: HandId, level = 1) => {
+    if (this.enabled && this.context?.state === "running" && this.output && !document.hidden) playItemSound(this.context, this.output, id, level);
   };
 
   close() {
