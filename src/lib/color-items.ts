@@ -20,20 +20,19 @@ export const ITEMS: Record<ItemId, { name: string; description: string; weight: 
   signature: { name: "서명", description: `${SIGNATURE_SCORE}점 이상이면 점수가 3배, 아니면 0점이에요. 다른 아이템과 함께 못 써요`, weight: 3 },
 };
 export const ITEM_IDS = Object.keys(ITEMS) as ItemId[];
-export const START_SLOTS = 2;
+export const START_SLOTS = 3;
 export const MAX_SLOTS = 6;
-const SLOT_ROUNDS = 4;
-/** Survival opens one more slot for every four rounds behind the player. */
-export const itemSlots = (rounds: number) => Math.min(MAX_SLOTS, START_SLOTS + Math.floor(rounds / SLOT_ROUNDS));
+/** Survival opens one more slot for every round behind the player. */
+export const itemSlots = (rounds: number) => Math.min(MAX_SLOTS, START_SLOTS + rounds);
 export const ITEM_SCORE = 80;
-export const CHOICE_SCORE = 95;
+export const PAIR_SCORE = 90;
 export const PITY_POINTS = 200;
-export const itemRule = (mode: ModeId) => mode === "full" ? `${ITEM_SCORE}점 이상이거나 ${PITY_POINTS}점이 쌓이면 아이템을 얻어요` : `${ITEM_SCORE}점 이상이면 아이템을 얻어요`;
+export const itemRule = (mode: ModeId) => mode === "full" ? `${ITEM_SCORE}점 이상이거나 ${PITY_POINTS}점이 쌓이면 아이템 1개, ${PAIR_SCORE}점 이상이면 2개를 얻어요` : `${ITEM_SCORE}점 이상이면 아이템 1개, ${PAIR_SCORE}점 이상이면 2개를 얻어요`;
 export const AFTERIMAGE_MS = 700;
 
 /** With a single value to find, being told that value would be a free 100. */
 export const itemInMode = (id: ItemId, mode: ModeId) => id !== "sample" || mode === "full";
-export const offerSize = (shown: number) => shown >= CHOICE_SCORE ? 2 : shown >= ITEM_SCORE ? 1 : 0;
+export const offerSize = (shown: number, pair = PAIR_SCORE) => shown >= pair ? 2 : shown >= ITEM_SCORE ? 1 : 0;
 
 /** Two different items. A round that earned only one uses the first. */
 export function rollItems(mode: ModeId, random: () => number = Math.random): ItemId[] {

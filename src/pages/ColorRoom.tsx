@@ -4,11 +4,11 @@ import type { ColorAudio } from "../lib/color-audio";
 import { BOT_LEVELS, BOT_LEVEL_IDS, BOT_NAMES, type BotLevel } from "../lib/color-bot";
 import { MODES, ROUND_COUNT, formatPoints, initialGuess, type Channel, type Hsl, type ModeId } from "../lib/color-game";
 import { illusionSurround, type Variant } from "../lib/color-illusion";
-import { AFTERIMAGE_MS, CHOICE_SCORE, ITEM_SCORE, itemBoost, itemEffect, signatureMissed, type ItemEffect, type ItemId } from "../lib/color-items";
+import { AFTERIMAGE_MS, ITEM_SCORE, itemEffect, signatureMissed, type ItemEffect, type ItemId } from "../lib/color-items";
 import { playTimeline, scoreRevealProgress } from "../lib/color-motion";
 import { cleanNickname } from "../lib/color-ranking";
 import {
-  ATTACKS, FRESCO_MOVES, LAST_ROUND, MAX_ATTACKS, MAX_PLAYERS, ROOM_SLOTS, handItem, isAttack, isHelper, parseRoomCode, standings,
+  ATTACKS, FRESCO_MOVES, LAST_ROUND, MAX_ATTACKS, MAX_PLAYERS, ROOM_PAIR_SCORE, ROOM_SLOTS, handItem, isAttack, isHelper, parseRoomCode, roomBoost, standings,
   type AttackId, type HandId, type RoomAttack, type RoomGuess, type RoomSettings, type RoomState,
 } from "../lib/color-room";
 import { shownAccuracy } from "../lib/color-survival";
@@ -21,7 +21,7 @@ import { LiveScore } from "./ColorResult";
 import { Diptych, GameSample, Slider, Switch, useGamePreferences } from "./ColorStage";
 import "./color-room.css";
 
-const ITEM_RULE = `${ITEM_SCORE}점 이상이거나 꼴찌면 1개, ${CHOICE_SCORE}점 이상이면 2개를 얻어요`;
+const ITEM_RULE = `${ITEM_SCORE}점 이상이거나 꼴찌면 1개, ${ROOM_PAIR_SCORE}점 이상이면 2개를 얻어요`;
 const REVEAL_COUNT_MS = 2400;
 const ordinal = (value: number) => String(value).padStart(2, "0");
 const css = (color: Hsl) => rgbCss(renderedRgb(color));
@@ -30,7 +30,7 @@ const isBot = (state: RoomState, seat: number) => state.players.some(player => p
 const roomInfo = (id: HandId) => isAttack(id) ? { name: ATTACKS[id].name, description: `${ATTACKS[id].description}. 결과 화면에서 상대에게 써요` } : isHelper(id) ? handItem(id) : { ...handItem(id), description: `${handItem(id).description}. 결과 화면에서 써요` };
 // Every name it was scored with, next to what became of the points.
 const boostLabel = ({ items, shown }: RoomGuess) => signatureMissed(shown, items) ? "서명 실패"
-  : itemBoost(items) > 1 ? `${handItem(items.includes("signature") ? "signature" : "gilding").name} ×${itemBoost(items)}` : undefined;
+  : roomBoost(items) > 1 ? `${handItem(items.includes("signature") ? "signature" : "gilding").name} ×${roomBoost(items)}` : undefined;
 
 export function RoomEntry({ mode, variant }: { mode: ModeId; variant: Variant }) {
   const navigate = useNavigate();

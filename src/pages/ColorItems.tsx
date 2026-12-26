@@ -127,33 +127,33 @@ function ItemChoice({ id, onClick }: { id: ItemId; onClick: () => void }) {
 }
 
 export function ItemReward({ slots, grew, offer, gained, items, audio, onTake, onDecline }: {
-  slots: number; grew: boolean; offer: readonly ItemId[]; gained?: ItemId; items: readonly ItemId[]; audio: ColorAudio; onTake: (id: ItemId, replace?: number) => void; onDecline: () => void;
+  slots: number; grew: boolean; offer: readonly ItemId[]; gained: readonly ItemId[]; items: readonly ItemId[]; audio: ColorAudio; onTake: (id: ItemId, replace?: number) => void; onDecline: (id: ItemId) => void;
 }) {
   const [choice, setChoice] = useState<ItemId>();
-  const sounded = useRef<ItemId>(undefined);
+  const sounded = useRef<readonly ItemId[]>([]);
   useEffect(() => {
-    if (!gained || sounded.current === gained) return;
-    sounded.current = gained;
-    audio.playItem(gained, .6);
+    const fresh = gained.filter(id => !sounded.current.includes(id));
+    sounded.current = [...sounded.current, ...fresh];
+    fresh.forEach((id, index) => setTimeout(() => audio.playItem(id, .6), index * 350));
   }, [audio, gained]);
 
   const full = items.length >= slots;
   const incoming = full && offer.length === 1 ? offer[0] : choice;
   let body: ReactNode;
-  if (gained) body = <div className="cm-item-gained" role="status"><ItemIcon id={gained} motion="draw" /><p><strong>{ITEMS[gained].name}</strong><span>{ITEMS[gained].description}</span></p></div>;
-  else if (!offer.length && !grew) return null;
-  else if (!offer.length) body = null;
+  if (!offer.length && !gained.length && !grew) return null;
+  if (!offer.length) body = null;
   else if (full && incoming) body = <>
     <div className="cm-item-gained"><ItemIcon id={incoming} motion="draw" /><p><strong>{ITEMS[incoming].name}</strong><span>{ITEMS[incoming].description}</span></p></div>
     <h2>무엇과 바꿀까요?</h2>
-    <div className="cm-item-choices" data-count={items.length}>{items.map((id, index) => <ItemChoice key={index} id={id} onClick={() => onTake(incoming, index)} />)}</div>
-    <button type="button" className="cm-daily-text-button" onClick={onDecline}>가져가지 않기</button>
+    <div className="cm-item-choices" data-count={items.length}>{items.map((id, index) => <ItemChoice key={index} id={id} onClick={() => { setChoice(undefined); onTake(incoming, index); }} />)}</div>
+    <button type="button" className="cm-daily-text-button" onClick={() => { setChoice(undefined); onDecline(incoming); }}>가져가지 않기</button>
   </>;
   else body = <>
-    <h2>하나를 고르세요</h2>
+    <h2>{full ? "남는 칸이 없어요. 먼저 넣을 것을 고르세요" : "칸이 하나 남았어요. 먼저 넣을 것을 고르세요"}</h2>
     <div className="cm-item-choices">{offer.map(id => <ItemChoice key={id} id={id} onClick={() => full ? setChoice(id) : onTake(id)} />)}</div>
   </>;
   return <section className="cm-item-reward" aria-label="얻은 아이템">
+    {gained.length > 0 && <div className="cm-item-gains" role="status">{gained.map(id => <div key={id} className="cm-item-gained"><ItemIcon id={id} motion="draw" /><p><strong>{ITEMS[id].name}</strong><span>{ITEMS[id].description}</span></p></div>)}</div>}
     {body}
     {grew && <p className="cm-item-grew" role="status"><span aria-hidden="true">{Array.from({ length: slots }, (_, index) => <i key={index} data-new={index === slots - 1 || undefined} />)}</span>아이템 칸이 {slots}개로 늘었어요</p>}
   </section>;

@@ -31,11 +31,11 @@ import "./color-memory.css";
 
 type Session = { mode: ModeId; variant: Variant; survival: boolean; itemMode: boolean; survivalRecords: SurvivalRecords; itemRecords: SurvivalRecords; daily?: Daily & { previousMode: ModeId }; records: Record<Variant, Records>; legacy: LegacyRecords };
 type Play = Session & { round: number; target: Hsl; guess: Hsl; results: Result[]; items: ItemId[]; used: ItemEffect[]; other?: Hsl; side: 0 | 1 };
-type State = (Session & { phase: "ready" }) | (Play & { phase: "memory" | "reproduce" }) | (Play & { phase: "evaluate"; revealed: boolean; offer: ItemId[]; gained?: ItemId })
+type State = (Session & { phase: "ready" }) | (Play & { phase: "memory" | "reproduce" }) | (Play & { phase: "evaluate"; revealed: boolean; offer: ItemId[]; gained: ItemId[] })
   | (Session & { phase: "over"; results: Result[]; newRecord: boolean });
 type Action = { type: "select"; mode: ModeId } | { type: "variant"; variant: Variant } | { type: "survival"; survival: boolean } | { type: "items"; itemMode: boolean } | { type: "start"; daily?: Daily; target: Hsl } | { type: "continue"; target?: Hsl }
-  | { type: "memorized" | "switch" | "revealed" | "reset" | "decline" } | { type: "submit"; rolled: ItemId[] }
-  | { type: "use"; index: number; rolls: [number, number]; target: Hsl } | { type: "take"; id: ItemId; replace?: number } | { type: "adjust"; channel: Channel; value: number };
+  | { type: "memorized" | "switch" | "revealed" | "reset" } | { type: "submit"; rolled: ItemId[] }
+  | { type: "use"; index: number; rolls: [number, number]; target: Hsl } | { type: "take"; id: ItemId; replace?: number } | { type: "decline"; id: ItemId } | { type: "adjust"; channel: Channel; value: number };
 type Screen = { current: State; incoming?: State; entering?: boolean };
 type ScreenAction = Action | { type: "commit" } | { type: "entered" };
 
@@ -93,23 +93,23 @@ function reducer(state: State, action: Action): State {
       const result: Result = { ...best, rest, items: state.used.map(effect => effect.id) };
       const results = [...state.results, result];
       const size = isItems(state) ? itemOffers(state.mode, results).at(-1)! : 0;
-      return { ...state, phase: "evaluate", revealed: false, results, gained: undefined, offer: action.rolled.slice(0, size) };
+      return { ...state, phase: "evaluate", revealed: false, results, gained: [], offer: action.rolled.slice(0, size) };
     }
     case "revealed": {
       if (state.phase !== "evaluate" || state.revealed) return state;
-      const [only, another] = state.offer;
-      return only && !another && state.items.length < itemSlots(state.results.length)
-        ? { ...state, revealed: true, items: [...state.items, only], offer: [], gained: only } : { ...state, revealed: true };
+      // Only a lack of room leaves anything to choose.
+      return state.items.length + state.offer.length <= itemSlots(state.results.length)
+        ? { ...state, revealed: true, items: [...state.items, ...state.offer], offer: [], gained: state.offer } : { ...state, revealed: true };
     }
     case "take": {
       if (state.phase !== "evaluate" || !state.revealed || !state.offer.includes(action.id)) return state;
       const { replace } = action;
       if (replace === undefined ? state.items.length >= itemSlots(state.results.length) : !state.items[replace]) return state;
       const items = replace === undefined ? [...state.items, action.id] : state.items.map((id, index) => index === replace ? action.id : id);
-      return { ...state, items, offer: [], gained: action.id };
+      return { ...state, items, offer: state.offer.filter(id => id !== action.id), gained: [...state.gained, action.id].filter(id => items.includes(id)) };
     }
     case "decline":
-      return state.phase === "evaluate" && state.revealed && state.items.length >= itemSlots(state.results.length) ? { ...state, offer: [] } : state;
+      return state.phase === "evaluate" && state.revealed && state.items.length >= itemSlots(state.results.length) ? { ...state, offer: state.offer.filter(id => id !== action.id) } : state;
     case "continue": {
       if (state.phase !== "evaluate" || !state.revealed || state.offer.length) return state;
       if (isSurvival(state)) {
@@ -371,7 +371,7 @@ function SoloGame() {
                 <ColorResult title={gameTitle} earned={earned} result={state.results[state.results.length - 1]!} mode={state.mode}
                    round={state.round} illusion={illusion} survival={survivalRound} reduced={reduced} audio={audio} soundControl={soundControl} blocked={state.offer.length > 0}
                   reward={itemMode && <ItemReward slots={itemSlots(state.results.length)} grew={!!survivalRound && itemSlots(state.results.length) > itemSlots(state.results.length - 1) && survives(state.results.at(-1)!, survivalRound)} offer={state.offer} gained={state.gained} items={state.items} audio={audio}
-                    onTake={(id, replace) => dispatch({ type: "take", id, replace })} onDecline={() => dispatch({ type: "decline" })} />} onComplete={revealed}
+                    onTake={(id, replace) => dispatch({ type: "take", id, replace })} onDecline={id => dispatch({ type: "decline", id })} />} onComplete={revealed}
                   onContinue={() => dispatch({ type: "continue", target: !survival && state.round === ROUND_COUNT ? undefined
                     : state.daily ? dailyPalette(state.daily.day)[state.round] : makeTarget(state.mode, state.target) })} />
               )}

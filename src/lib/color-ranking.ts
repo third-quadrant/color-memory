@@ -81,8 +81,7 @@ export function gradeRun(board: Board, moves: unknown): { points: number; rounds
   for (const [index, result] of results.entries()) {
     held -= result.items?.length ?? 0;
     if (held < 0) return;
-    // Games opened before slots grew had three from the start.
-    if (offers[index]) held = Math.min(Math.max(3, itemSlots(index + 1)), held + 1);
+    held = Math.min(itemSlots(index + 1), held + offers[index]!);
   }
   const score = survivalScore(results);
   return score.points > 0 ? score : undefined;

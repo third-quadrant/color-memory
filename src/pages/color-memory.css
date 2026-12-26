@@ -186,6 +186,7 @@ button.cm-item-slot:disabled { border-color: var(--cm-rule); color: var(--cm-mut
 .cm-item-reward { display: grid; gap: 10px; justify-items: start; margin-block-start: 16px; padding-block-end: 14px; border-block-end: 1px solid var(--cm-rule); }
 .cm-app .cm-item-reward h2 { font: 400 13px/1.4 var(--font-body); letter-spacing: 0; color: var(--cm-muted); }
 .cm-item-gained .cm-item-icon { inline-size: 48px; block-size: 48px; stroke-width: .9; }
+.cm-item-gains { display: flex; flex-wrap: wrap; gap: 10px 32px; }
 .cm-item-grew { display: flex; align-items: center; gap: 12px; color: var(--cm-muted); font-size: 13px; }
 .cm-item-grew span { display: flex; gap: 3px; }
 .cm-item-grew i { inline-size: 13px; block-size: 13px; border: 1px solid var(--cm-muted); }

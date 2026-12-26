@@ -21,11 +21,14 @@ export const isAttack = (id: string): id is AttackId => id in ATTACKS;
 export const isHelper = (id: string): id is ItemId => id in ITEMS;
 export const VARNISH = { name: "바니시", description: "다음 라운드에 처음 받는 방해를 막아요" };
 export const FRESCO_MOVES = 3;
-export const roomPoints = (shown: number, items: readonly ItemId[]) => signatureMissed(shown, items) ? 0 : shown * itemBoost(items);
+const ROOM_GILDING = 1.5;
+/** Rooms have no bar to clear, so gilding carries no risk there and pays less than in survival. */
+export const roomBoost = (items: readonly ItemId[]) => items.includes("gilding") && !items.includes("signature") ? ROOM_GILDING : itemBoost(items);
+export const roomPoints = (shown: number, items: readonly ItemId[]) => signatureMissed(shown, items) ? 0 : Math.round(shown * roomBoost(items));
 
 // Skipping a round or surviving one means nothing where nobody drops out.
 const helpers = (mode: ModeId): HandId[] => [...ITEM_IDS.filter(id => id !== "blank" && id !== "overpaint" && itemInMode(id, mode)), "varnish"];
-export const handItem = (id: HandId) => isAttack(id) ? ATTACKS[id] : id === "varnish" ? VARNISH : id === "gilding" ? { name: ITEMS.gilding.name, description: "이번 점수가 2배예요" } : ITEMS[id];
+export const handItem = (id: HandId) => isAttack(id) ? ATTACKS[id] : id === "varnish" ? VARNISH : id === "gilding" ? { name: ITEMS.gilding.name, description: `이번 점수가 ${ROOM_GILDING}배예요` } : ITEMS[id];
 
 export const MAX_PLAYERS = 8;
 export const MAX_ATTACKS = 2;
@@ -44,11 +47,12 @@ export function rollHand(mode: ModeId, count: number, random: () => number = Mat
   });
 }
 
+export const ROOM_PAIR_SCORE = 95;
 /** 80 or more earns one, 95 or more two, and the lowest score of the round always gets one. */
 export function earnedCounts(scores: readonly (number | undefined)[]) {
   const played = scores.filter(score => score !== undefined);
   const lowest = played.length > 1 ? Math.min(...played) : -1;
-  return scores.map(score => score === undefined ? 0 : Math.max(offerSize(score), score === lowest ? 1 : 0));
+  return scores.map(score => score === undefined ? 0 : Math.max(offerSize(score, ROOM_PAIR_SCORE), score === lowest ? 1 : 0));
 }
 export const ROOM_SLOTS = 5;
 export const fillHand = (hand: readonly HandId[], more: readonly HandId[]) => [...hand, ...more].slice(0, ROOM_SLOTS);
