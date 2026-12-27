@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { boardId, cleanNickname, gradeRun, nicknameKey, parseBoard, rankableDay, type Ranking, type RankingRow, type Submitted } from "../src/lib/color-ranking";
 import { type Bindings, bad, isUuid, pagesCors, playerId, rateLimited } from "./lib";
+import { isBlockedName } from "./name-filter";
 
 const ranking = new Hono<{ Bindings: Bindings }>();
 
@@ -28,6 +29,7 @@ async function claim(db: D1Database, name: string, me: string) {
 }
 
 const NAME_RULE = "닉네임은 2~10자의 글자와 숫자로 적어 주세요";
+const NAME_BLOCKED = "쓸 수 없는 표현이 들어 있어요. 다른 닉네임을 적어 주세요";
 const NAME_TAKEN = "이미 다른 사람이 쓰는 닉네임이에요";
 
 ranking.get("/", async c => {
@@ -51,6 +53,7 @@ ranking.post("/name", async c => {
   const nickname = cleanNickname(body?.nickname);
   if (!me) return bad(c, "새로고침한 뒤 다시 시도해 주세요");
   if (!nickname) return bad(c, NAME_RULE);
+  if (isBlockedName(nickname)) return bad(c, NAME_BLOCKED);
   if (await rateLimited(c, "ranking-name", 60, 600)) return bad(c, "잠시 뒤 다시 시도해 주세요", 429);
   if (!await claim(c.env.DB, nickname, me)) return bad(c, NAME_TAKEN, 409);
   return c.json({ nickname });
@@ -64,6 +67,7 @@ ranking.post("/runs", async c => {
   if (!me || !id || !board) return bad(c, "새로고침한 뒤 다시 시도해 주세요");
   const nickname = cleanNickname(body?.nickname);
   if (!nickname) return bad(c, NAME_RULE);
+  if (isBlockedName(nickname)) return bad(c, NAME_BLOCKED);
   if (board.kind === "daily" && !rankableDay(board.day)) return bad(c, "이 날짜의 랭킹은 끝났어요", 409);
   if (await rateLimited(c, "ranking-run", 200, 600)) return bad(c, "잠시 뒤 다시 시도해 주세요", 429);
   const score = gradeRun(board, body?.moves);

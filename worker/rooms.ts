@@ -10,6 +10,7 @@ import {
 import { shownAccuracy } from "../src/lib/color-survival";
 import { closerColor, evaluateColor } from "../src/lib/perceptual-color";
 import { type Bindings, bad, pagesCors, playerId, rateLimited } from "./lib";
+import { isBlockedName } from "./name-filter";
 
 type C = Context<{ Bindings: Bindings }>;
 type RoomRow = Omit<RoomSettings, "items"> & { code: string; items: number; status: RoomState["status"]; game: number; round: number; targets: string; starts_at: number; reveal_at: number | null };
@@ -283,7 +284,9 @@ rooms.post("/", async c => {
   const me = await playerId(c);
   if (!me || !settings) return bad(c, RELOAD);
   if (await rateLimited(c, "room", 60, 600)) return bad(c, "잠시 뒤 다시 만들어 주세요", 429);
-  const name = cleanNickname(input.name);
+  const wanted = cleanNickname(input.name);
+  // Without a usable name the room still opens and asks for one.
+  const name = wanted && !isBlockedName(wanted) ? wanted : undefined;
   const db = c.env.DB, now = Date.now(), old = "(SELECT code FROM room WHERE created_at < ?1)";
   // Nobody has to wait for yesterday's rooms to be cleared.
   c.executionCtx.waitUntil(db.batch([
@@ -318,6 +321,7 @@ rooms.post("/:code/join", async c => {
   const name = cleanNickname((await body(c)).name);
   if (!me || !code) return bad(c, RELOAD);
   if (!name) return bad(c, "이름은 2~10자의 글자와 숫자로 적어 주세요");
+  if (isBlockedName(name)) return bad(c, "쓸 수 없는 표현이 들어 있어요. 다른 이름을 적어 주세요");
   const loaded = await current(c.env.DB, code, me);
   if (!loaded) return bad(c, NO_ROOM, 404);
   if (loaded.me) return c.json(view(loaded));

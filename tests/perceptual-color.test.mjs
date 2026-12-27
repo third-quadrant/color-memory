@@ -541,3 +541,12 @@ test("survival item slots grow every round from three up to six, and rooms hold 
   assert.equal(saved(2, 5), undefined);
   assert.ok(saved(2, 4));
 });
+
+test("nicknames with swearing or sexual words are refused, and ordinary ones are not", async () => {
+  const { isBlockedName } = await import("../worker/name-filter.ts");
+  const { BOT_NAMES } = await import("../src/lib/color-bot.ts");
+  const blocked = ["까만내자지", "시바줴줴이야", "섹ㅅ", "색ㅅ", "까만색흙두", "시발", "씨이발", "시1발", "시 발", "시_발", "ㅅㅣㅂㅏㄹ", "ㅅㅂ", "ㅆㅂ놈", "ㅄ", "시x발", "시ㅤ발", "씨8", "병신", "병1신", "개새끼", "좆같네", "섹스", "섹1스", "보지", "보1지", "ㅂㅗㅈㅣ", "지랄", "fuck", "FuCk", "fuuuck", "sh1t", "s e x", "ｆｕｃｋ", "tlqkf", "ssibal", "니애미", "오빠안에싸줘", "안에 싸 줘", "빨아줘", "개자식", "등신", "빨갱이", "염병", "싯팔", "시8놈", "a$$hole", "ㅤㅤ"];
+  const allowed = ["3사분면", "3사분면22", "3사분며언", "서은율", "스포이드", "영성따잇", "영성따잇실패", "점검", "김밥싸줘", "다음부턴", "환자지", "보지만", "웨섹스", "버팔로", "꺼져", "미친색감", "김하늘", "이준서", "안에싸인", "시발점", "시바견", "시바이누", "다시바다", "처음부터", "마음부자", "흑두루미", "흑두부", "색소폰", "색연필", "색끼리", "십색", "섹션", "인섹트", "잠자지마", "안보지", "바보지", "여자지", "새끼고양이", "에미넴", "미니미", "페도라", "질병신고", "김민지", "박시반", "신지현", "Essex", "peacock", "Dickens", "shiitake", "class", "Niger", "analog", "rotor", "2018년생", ...BOT_NAMES];
+  assert.deepEqual(blocked.filter(name => !isBlockedName(name)), []);
+  assert.deepEqual(allowed.filter(isBlockedName), []);
+});
