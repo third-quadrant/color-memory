@@ -2,7 +2,7 @@ import { ITEM_IDS, itemEffect, offerSize, rollItems } from "../src/lib/color-ite
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { channelDifferencePercent, exposureMs, formatAccuracy, initialGuess, makeTarget } from "../src/lib/color-game.ts";
-import { dailyDay, dailyLink, dailyPalette, parseDaily } from "../src/lib/color-daily.ts";
+import { dailyDay, dailyLink, dailyPalette, dailyStreak, parseDaily, readDailyDays, saveDailyBest, saveDailyDay } from "../src/lib/color-daily.ts";
 import { illusionSurround, readVariant, saveVariant } from "../src/lib/color-illusion.ts";
 import { scoreDigitFrame, scoreRevealProgress } from "../src/lib/color-motion.ts";
 import {
@@ -28,6 +28,26 @@ test("the daily puzzle changes at Seoul midnight and keeps its version-one color
     { h: 295, s: 46, l: 47 }, { h: 181, s: 93, l: 52 },
   ]);
   assert.notDeepEqual(dailyPalette(day), dailyPalette("2026-12-21"));
+});
+
+test("a daily streak needs every day played on the day itself", () => {
+  const streak = (days, today = "2027-01-02") => { const { count, done } = dailyStreak(days, today); return [count, done]; };
+  assert.deepEqual(streak([]), [0, false]);
+  assert.deepEqual(streak(["2026-12-31", "2027-01-01"]), [2, false]);
+  assert.deepEqual(streak(["2026-12-31", "2027-01-01", "2027-01-02"]), [3, true]);
+  assert.deepEqual(streak(["2026-12-31", "2027-01-02"]), [1, true]);
+  assert.deepEqual(streak(["2026-12-31"]), [0, false]);
+  assert.deepEqual(dailyStreak(["2026-12-27"], "2027-01-02").week.map(item => item.played), [true, false, false, false, false, false, false]);
+  const saved = new Map(), before = globalThis.localStorage;
+  globalThis.localStorage = { get length() { return saved.size; }, key: index => [...saved.keys()][index] ?? null, getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) };
+  try {
+    saveDailyBest("2027-01-01", 100);
+    const now = Date.parse("2027-01-03T00:20:00+09:00");
+    saveDailyDay("2026-12-31", now); saveDailyBest("2026-12-31", 100);
+    assert.deepEqual(readDailyDays(), ["2027-01-01"]);
+    saveDailyDay("2027-01-02", now); saveDailyDay("2027-01-02", now);
+    assert.deepEqual(readDailyDays(), ["2027-01-01", "2027-01-02"]);
+  } finally { globalThis.localStorage = before; }
 });
 
 test("daily invitations preserve subpaths and ignore old score parameters", () => {
@@ -391,8 +411,8 @@ test("item runs are ranked apart and need items that were earned", () => {
   assert.deepEqual(gradeRun(items, [hit, { ...miss, item: "overpaint" }, miss]), { points: 100, rounds: 1 });
   assert.equal(gradeRun(plain, [hit, { ...hit, item: "gilding" }, miss]), undefined);
   assert.equal(gradeRun(items, [{ ...hit, item: "gilding" }, miss]), undefined);
-  assert.ok(gradeRun(items, [hit, { ...miss, item: "overpaint" }, { ...miss, item: "blank" }, miss]));
-  assert.equal(gradeRun(items, [hit, { ...miss, item: "overpaint" }, { ...miss, item: "blank" }, { ...miss, item: "blank" }, miss]), undefined);
+  assert.ok(gradeRun(items, [hit, hit, { ...miss, item: "overpaint" }, { ...miss, item: "blank" }, miss]));
+  assert.equal(gradeRun(items, [hit, hit, { ...miss, item: "overpaint" }, { ...miss, item: "blank" }, { ...miss, item: "blank" }, miss]), undefined);
   assert.equal(gradeRun(items, [hit, { ...hit, item: "nope" }, miss]), undefined);
   assert.equal(gradeRun({ ...items, mode: "mono" }, [hit, { ...hit, item: "sample" }, miss]), undefined);
   assert.equal(boardId(parseBoard("survival:full:standard:items")), "survival:full:standard:items");
@@ -527,19 +547,29 @@ test("the closer of two colors counts", async () => {
   assert.equal(closerColor("full", target, far).rest, undefined);
 });
 
-test("survival item slots grow every round from three up to six, and rooms hold five", async () => {
-  const { itemSlots } = await import("../src/lib/color-items.ts");
-  const { fillHand } = await import("../src/lib/color-room.ts");
+test("nothing limits how many items are held, only how many were earned", async () => {
   const { earnedCounts } = await import("../src/lib/color-room.ts");
-  assert.deepEqual([0, 1, 2, 3, 4, 40].map(itemSlots), [3, 4, 5, 6, 6, 6]);
   assert.deepEqual(earnedCounts([94, 95, 60]), [1, 2, 1]);
-  assert.equal(fillHand(["study", "study", "study", "study"], ["study", "study"]).length, 5);
   const board = { kind: "survival", mode: "full", variant: "standard", items: true };
   const target = { h: 200, s: 60, l: 50 }, hit = { target, guess: target }, miss = { target, guess: { h: 20, s: 95, l: 0 } };
   const saved = (rounds, count) => gradeRun(board, [...Array(rounds).fill(hit), { ...hit, items: Array(count).fill("study") }, miss]);
-  assert.ok(saved(3, 6));
-  assert.equal(saved(2, 5), undefined);
-  assert.ok(saved(2, 4));
+  assert.ok(saved(2, 2));
+  assert.equal(saved(2, 3), undefined);
+  assert.ok(saved(10, 10));
+  assert.equal(saved(10, 11), undefined);
+});
+
+test("a hand is sorted by kind, hindrances first, centered and inside the screen", async () => {
+  const { layoutHand, sortHand } = await import("../src/lib/item-cards.ts");
+  assert.deepEqual(sortHand(["study", "print", "varnish", "outline", "aperture", "study"]), ["aperture", "print", "outline", "study", "study", "varnish"]);
+  for (const count of [1, 2, 3, 7, 12, 60]) for (const width of [320, 900]) {
+    const ids = sortHand(Array.from({ length: count }, (_, index) => ["outline", "study", "print", "gilding", "critique"][index % 5]));
+    const xs = layoutHand(ids, width, 100).map(card => card.x);
+    assert.equal(xs.length, count);
+    assert.ok(Math.abs(xs[0] + xs.at(-1)) < .01);
+    assert.ok(xs.at(-1) - xs[0] + 100 <= width);
+    assert.ok(xs.every((x, index) => !index || x >= xs[index - 1]));
+  }
 });
 
 test("nicknames with swearing or sexual words are refused, and ordinary ones are not", async () => {

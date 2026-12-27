@@ -1,6 +1,6 @@
 import { dailyDay, dailyPalette, scoreHundredths } from "./color-daily.ts";
 import { MODES, ROUND_COUNT, type Hsl, type ModeId } from "./color-game.ts";
-import { ITEM_IDS, MAX_SLOTS, itemSlots, itemInMode, oncePerRound, signatureClash, type ItemId } from "./color-items.ts";
+import { ITEM_IDS, itemInMode, oncePerRound, signatureClash, type ItemId } from "./color-items.ts";
 import type { Variant } from "./color-illusion.ts";
 import { itemOffers, survivalRounds, survivalScore, survives } from "./color-survival.ts";
 import { evaluateColor } from "./perceptual-color.ts";
@@ -45,7 +45,7 @@ export function parseColor(value: unknown): Hsl | undefined {
 /** A game that was already open before several items were allowed sends a single `item`. */
 function parseItems(move: { items?: unknown; item?: unknown }): ItemId[] | undefined {
   const sent = move.items ?? (move.item == null ? [] : [move.item]);
-  if (!Array.isArray(sent) || sent.length > MAX_SLOTS) return;
+  if (!Array.isArray(sent) || sent.length > MAX_MOVES) return;
   const items = sent.map(value => ITEM_IDS.find(id => id === value));
   if (items.every(item => item !== undefined) && items.every((item, index) => !oncePerRound(item) || items.indexOf(item) === index)
     && items.every((item, index) => !signatureClash(item, items.slice(0, index)))) return items;
@@ -75,13 +75,13 @@ export function gradeRun(board: Board, moves: unknown): { points: number; rounds
   const rounds = survivalRounds(results);
   // A finished run clears every round but its last.
   if (results.some((result, index) => survives(result, rounds[index]!) !== (index < results.length - 1))) return;
-  // Every item used must have been earned in an earlier round.
+  // Every item used must have been earned in an earlier round, and of two on offer only one is kept.
   const offers = itemOffers(board.mode, results);
   let held = 0;
   for (const [index, result] of results.entries()) {
     held -= result.items?.length ?? 0;
     if (held < 0) return;
-    held = Math.min(itemSlots(index + 1), held + offers[index]!);
+    held += Math.min(1, offers[index]!);
   }
   const score = survivalScore(results);
   return score.points > 0 ? score : undefined;

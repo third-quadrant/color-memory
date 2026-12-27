@@ -4,7 +4,7 @@ import { makeTarget, type Hsl } from "../src/lib/color-game";
 import { ITEM_IDS, oncePerRound, signatureClash, type ItemId } from "../src/lib/color-items";
 import { cleanNickname, parseColor } from "../src/lib/color-ranking";
 import {
-  COUNTDOWN_MS, GRACE_MS, LAST_ROUND, MAX_ATTACKS, MAX_PLAYERS, REVEAL_MS, earnedCounts, fillHand, isAttack, isHelper, parseRoomCode, parseSettings, rollHand, roomDeadline, roomExposure, roomPoints,
+  COUNTDOWN_MS, GRACE_MS, LAST_ROUND, MAX_ATTACKS, MAX_PLAYERS, REVEAL_MS, earnedCounts, isAttack, isHelper, parseRoomCode, parseSettings, rollHand, roomDeadline, roomExposure, roomPoints,
   type AttackId, type GuardId, type HandId, type RoomSettings, type RoomState,
 } from "../src/lib/color-room";
 import { shownAccuracy } from "../src/lib/color-survival";
@@ -122,6 +122,14 @@ const saveGuard = (db: D1Database, room: RoomRow, player: PlayerRow) =>
     .bind(room.code, room.game, room.round, player.seat, player.id, player.hand);
 
 /** Bots move when their time comes, or at once when they are all the people are waiting for. */
+/** The same roll every time it is asked for, so the second card on offer needs no storing. */
+const dealt = (room: RoomRow, seat: number, count: number) => rollHand(room.mode, count, seededRandom(`${room.code}:${mark(room)}:${room.starts_at}:${room.targets}:deal:${seat}`));
+function pairOf({ room, players, guesses }: Loaded, seat: number) {
+  if (!room.items || room.status !== "playing" || room.reveal_at === null || room.round >= LAST_ROUND) return;
+  const counts = earnedCounts(players.map(player => guesses.find(guess => guess.round === room.round && guess.seat === player.seat)?.shown));
+  return counts[players.findIndex(player => player.seat === seat)] === 2 ? dealt(room, seat, 2) : undefined;
+}
+
 function botMoves(db: D1Database, loaded: Loaded): D1PreparedStatement[] {
   const { room, players, guesses, attacks, guards, now } = loaded;
   const people = peopleHere(loaded);
@@ -214,7 +222,7 @@ async function current(db: D1Database, code: string, me: string, writes?: readon
       db.prepare("UPDATE room SET reveal_at = ?4, token = ?5 WHERE code = ?1 AND game = ?2 AND round = ?3 AND status = 'playing' AND reveal_at IS NULL").bind(code, room.game, room.round, now, token),
       ...(room.items && room.round < LAST_ROUND ? players.flatMap((player, index) => counts[index]
         ? [db.prepare("UPDATE room_player SET hand = ?3 WHERE room = ?1 AND id = ?2 AND EXISTS (SELECT 1 FROM room WHERE code = ?1 AND token = ?4)")
-          .bind(code, player.id, JSON.stringify(fillHand(JSON.parse(player.hand) as HandId[], rollHand(room.mode, counts[index]))), token)] : []) : []),
+          .bind(code, player.id, JSON.stringify([...JSON.parse(player.hand) as HandId[], dealt(room, player.seat, 1)[0]!]), token)] : []) : []),
     ]);
   }
 
@@ -249,7 +257,7 @@ function view(loaded: Loaded): RoomState {
     attacks: attacks.map(({ round, from_seat, to_seat, item, blocked }) => ({ round, from: from_seat, to: to_seat, item, blocked })),
     guards,
     me: me && {
-      seat: me.seat, hand: JSON.parse(me.hand) as HandId[], used: usedNow(me, room), ...turn(loaded, me.seat),
+      seat: me.seat, hand: JSON.parse(me.hand) as HandId[], pair: pairOf(loaded, me.seat), used: usedNow(me, room), ...turn(loaded, me.seat),
       guess: guesses.filter(guess => guess.round === room.round && guess.seat === me.seat).map(guess => JSON.parse(guess.guess) as Hsl)[0],
     },
   };
@@ -450,6 +458,25 @@ rooms.post("/:code/varnish", move((c, { room, me, guards }, { round }) => {
       AND EXISTS (SELECT 1 FROM room_attack WHERE room = ?1 AND game = ?5 AND round = ?6 AND to_seat = ?7 AND item = 'varnish')`)
       .bind(room.code, me.id, JSON.stringify(without(hand, "varnish")), me.hand, room.game, next, me.seat),
   ] };
+}));
+
+// The first of two is already in hand, so running out of time keeps it. Choosing the other swaps them.
+rooms.post("/:code/choose", move((c, loaded, { round, item }) => {
+  const { room, me } = loaded;
+  const pair = pairOf(loaded, me.seat);
+  if (round !== room.round || !pair) return MOVED_ON;
+  const hand = JSON.parse(me.hand) as HandId[];
+  if (item !== pair[1] || !hand.includes(pair[0]!)) return "고를 수 없는 카드예요";
+  return { failed: "카드를 고르지 못했어요. 다시 시도해 주세요", writes: [c.env.DB.prepare("UPDATE room_player SET hand = ?3 WHERE room = ?1 AND id = ?2 AND hand = ?4").bind(room.code, me.id, JSON.stringify([...without(hand, pair[0]!), pair[1]!]), me.hand)] };
+}));
+
+// Passing on the offer means putting the dealt card back.
+rooms.post("/:code/discard", move((c, { room, me }, { round, items }) => {
+  const hand = JSON.parse(me.hand) as HandId[];
+  if (round !== room.round || room.status !== "playing" || room.reveal_at === null) return MOVED_ON;
+  const left = Array.isArray(items) ? without(hand, items[0]) : hand;
+  if (left.length === hand.length) return;
+  return { failed: "카드를 내려놓지 못했어요. 다시 시도해 주세요", writes: [c.env.DB.prepare("UPDATE room_player SET hand = ?3 WHERE room = ?1 AND id = ?2 AND hand = ?4").bind(room.code, me.id, JSON.stringify(left), me.hand)] };
 }));
 
 rooms.post("/:code/ready", move((c, { room, me }, { round }) => {

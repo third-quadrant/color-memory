@@ -100,8 +100,8 @@ export function RoundRecaps({ results, mode, illusion, survival }: { results: re
   );
 }
 
-export default function ColorResult({ title, earned, result, mode, round, illusion, survival, reduced, audio, soundControl, reward, blocked, onComplete, onContinue }: {
-  title: string; earned: number; result: Result; mode: ModeId; round: number; illusion: boolean; survival?: SurvivalRound; reduced: boolean; audio: ColorAudio; soundControl: ReactNode; reward?: ReactNode; blocked?: boolean;
+export default function ColorResult({ title, earned, result, mode, round, illusion, survival, reduced, audio, soundControl, blocked, onComplete, onContinue }: {
+  title: string; earned: number; result: Result; mode: ModeId; round: number; illusion: boolean; survival?: SurvivalRound; reduced: boolean; audio: ColorAudio; soundControl: ReactNode; blocked?: boolean;
   onComplete: () => void; onContinue: () => void;
 }) {
   const [frame, setFrame] = useState(FIRST_FRAME);
@@ -200,7 +200,6 @@ export default function ColorResult({ title, earned, result, mode, round, illusi
         </ComparedSwatch>
       </div>
       {locked && result.rest && <p className="cm-rest"><i aria-hidden="true" style={{ background: rgbCss(result.rest.guessRgb) }} />두폭의 다른 색은 정확도 {shownAccuracy(result.rest)}</p>}
-      {stage === "complete" && reward}
       {stage === "complete" && illusion && <BackgroundComparison result={result} round={round} />}
       {stage === "complete" && <ColorDetails target={result.target} guess={result.guess} mode={mode} />}
       <div className="cm-result-actions">

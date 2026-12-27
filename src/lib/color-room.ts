@@ -41,21 +41,21 @@ export const GRACE_MS = 3000;
 
 export function rollHand(mode: ModeId, count: number, random: () => number = Math.random): HandId[] {
   const own = helpers(mode);
-  return Array.from({ length: count }, () => {
-    const pool = random() < .5 ? own : ATTACK_IDS;
-    return pool[Math.floor(random() * pool.length)]!;
-  });
+  const rolled: HandId[] = [];
+  while (rolled.length < count) {
+    const pool = (random() < .5 ? own : ATTACK_IDS).filter(id => !rolled.includes(id));
+    rolled.push(pool[Math.floor(random() * pool.length)]!);
+  }
+  return rolled;
 }
 
 export const ROOM_PAIR_SCORE = 95;
-/** 80 or more earns one, 95 or more two, and the lowest score of the round always gets one. */
+/** How many are on offer, of which one is kept: 80 or more shows one, 95 or more two, and the lowest score of the round always sees one. */
 export function earnedCounts(scores: readonly (number | undefined)[]) {
   const played = scores.filter(score => score !== undefined);
   const lowest = played.length > 1 ? Math.min(...played) : -1;
   return scores.map(score => score === undefined ? 0 : Math.max(offerSize(score, ROOM_PAIR_SCORE), score === lowest ? 1 : 0));
 }
-export const ROOM_SLOTS = 5;
-export const fillHand = (hand: readonly HandId[], more: readonly HandId[]) => [...hand, ...more].slice(0, ROOM_SLOTS);
 
 export const roomExposure = (round: number, exposed: boolean, attacks: readonly AttackId[]) =>
   exposureMs(round) * (exposed ? 2 : 1) * (attacks.includes("aperture") ? .5 : 1);
@@ -75,7 +75,7 @@ export type RoomState = RoomSettings & {
   host: number; players: RoomPlayer[]; rounds: RoomRound[]; attacks: RoomAttack[];
   /** Who put on varnish, and for which round. */
   guards: { round: number; seat: number }[];
-  me?: { seat: number; hand: HandId[]; used: ItemId[]; guess?: Hsl; exposure: number; deadline: number };
+  me?: { seat: number; hand: HandId[]; /** Two on offer after a strong round. The first is already in hand and can be swapped for the second. */ pair?: HandId[]; used: ItemId[]; guess?: Hsl; exposure: number; deadline: number };
 };
 
 export function parseSettings(value: unknown): RoomSettings | undefined {

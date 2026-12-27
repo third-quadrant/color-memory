@@ -55,3 +55,37 @@ export function saveDailyBest(day: string, score: number) {
     if (validScore(score) && score > (readDailyBest(day) ?? -1)) localStorage.setItem(recordKey(day), String(score));
   } catch { /* Play still works without browser storage. */ }
 }
+
+const HOUR = 3_600_000, DAY = 24 * HOUR;
+const daysKey = `color-memory.daily.days.v${version}`;
+const dayBefore = (day: string, count: number) => new Date(Date.parse(`${day}T00:00:00Z`) - count * DAY).toISOString().slice(0, 10);
+/** A game begun just before midnight still counts for the day it was dealt. */
+export const playedOnTime = (day: string, now = Date.now()) => day === dailyDay(new Date(now)) || day === dailyDay(new Date(now - HOUR));
+
+/** Days finished on the day itself. Before the first save, days with a best score stand in for them. */
+export function readDailyDays(): string[] {
+  try {
+    const raw = localStorage.getItem(daysKey), prefix = recordKey("");
+    const days: unknown = raw !== null ? JSON.parse(raw)
+      : Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index) ?? "").filter(key => key.startsWith(prefix)).map(key => key.slice(prefix.length));
+    if (Array.isArray(days)) return days.filter((day): day is string => typeof day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day));
+  } catch { /* Play still works without browser storage. */ }
+  return [];
+}
+
+/** Call before saveDailyBest, so that an old invitation finished late never counts as a day played. */
+export function saveDailyDay(day: string, now = Date.now()) {
+  const days = readDailyDays();
+  try {
+    localStorage.setItem(daysKey, JSON.stringify(playedOnTime(day, now) && !days.includes(day) ? [...days, day] : days));
+  } catch { /* Play still works without browser storage. */ }
+}
+
+/** Consecutive days up to today, or up to yesterday while today is still open. */
+export function dailyStreak(days: string[], today: string) {
+  const played = new Set(days), done = played.has(today);
+  let count = 0;
+  while (played.has(dayBefore(today, count + (done ? 0 : 1)))) count++;
+  const week = Array.from({ length: 7 }, (_, index) => dayBefore(today, 6 - index)).map(day => ({ day, played: played.has(day) }));
+  return { count, done, week };
+}
