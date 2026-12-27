@@ -2,7 +2,7 @@
 import type { Context, MiddlewareHandler } from "hono";
 import { cors } from "hono/cors";
 
-export type Bindings = { DB: D1Database; ASSETS: Fetcher; ADMIN_TOKEN?: string };
+export type Bindings = { DB: D1Database; ASSETS: Fetcher; ADMIN_TOKEN?: string; BAZE_API_KEY?: string; BAZE_API_BASE?: string };
 
 /** 문자열만 받고, 앞뒤 공백을 자르고, 길이를 제한한다. 문자열이 아니면 "". */
 export const clean = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");

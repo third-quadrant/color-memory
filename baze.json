@@ -1,1 +1,1 @@
-{ "data": { "tables": ["ranking_player", "ranking_run"] }, "secrets": ["ADMIN_TOKEN"] }
+{ "data": { "tables": ["ranking_player", "ranking_run"] }, "secrets": ["ADMIN_TOKEN", "BAZE_API_KEY"] }

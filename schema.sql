@@ -96,3 +96,11 @@ CREATE TABLE IF NOT EXISTS room_attack (
   item TEXT NOT NULL,
   PRIMARY KEY (room, game, round, to_seat, item)
 );
+
+-- AI 가 이름을 한 번 보고 내린 답. 같은 이름을 다시 묻지 않는다.
+CREATE TABLE IF NOT EXISTS name_check (
+  name_key TEXT PRIMARY KEY,
+  blocked INTEGER NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS name_check_created ON name_check (created_at);
