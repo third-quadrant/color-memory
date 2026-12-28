@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 import { ColorAudio, readSoundEnabled, saveSoundEnabled } from "../lib/color-audio";
 import { CHANNELS, sliderTrack, type Channel, type Hsl } from "../lib/color-game";
 import type { ItemEffect } from "../lib/color-items";
@@ -43,14 +43,59 @@ export function Diptych({ color, other, side, surround, onSwitch }: { color: Hsl
   );
 }
 
+/** How far a finger may slip and still be tapping, and the width of the handle. */
+const SLIP = 4, HANDLE = 16;
+
+/**
+ * A press alone never moves the handle: only a drag does, by as much as it travels, from wherever
+ * on the bar it began. A stray tap on the way to another button must not undo a chosen color.
+ */
+function useDrag({ value, max, mirrored, off, onValue }: { value: number; max: number; mirrored?: boolean; off: boolean; onValue: (value: number) => void }) {
+  const drag = useRef<{ pointer: number; x: number; y: number; value: number; moving: boolean }>(undefined);
+  const [held, setHeld] = useState(false);
+  const end = (event: PointerEvent) => {
+    if (drag.current?.pointer !== event.pointerId) return;
+    drag.current = undefined;
+    setHeld(false);
+  };
+  return {
+    "data-held": held || undefined,
+    onPointerDown(event: PointerEvent<HTMLDivElement>) {
+      if (off || drag.current || event.button) return;
+      drag.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, value, moving: false };
+      event.currentTarget.setPointerCapture(event.pointerId);
+      event.currentTarget.querySelector("input")?.focus({ preventScroll: true });
+      setHeld(true);
+    },
+    onPointerMove(event: PointerEvent<HTMLDivElement>) {
+      const at = drag.current;
+      if (at?.pointer !== event.pointerId) return;
+      if (!at.moving) {
+        const across = Math.abs(event.clientX - at.x);
+        if (across < SLIP || across < Math.abs(event.clientY - at.y)) return;
+        at.moving = true;
+        at.x = event.clientX;
+      }
+      const share = (event.clientX - at.x) / (event.currentTarget.offsetWidth - HANDLE) * (mirrored ? -1 : 1);
+      const next = Math.min(max, Math.max(0, Math.round(at.value + share * max)));
+      if (next !== value) onValue(next);
+    },
+    onPointerUp: end,
+    onPointerCancel: end,
+    // Keeps the slider focused for the arrow keys.
+    onMouseDown: (event: { preventDefault: () => void }) => event.preventDefault(),
+  };
+}
+
 /** A mirrored slider runs right to left and hides its colors. */
 export function Slider({ channel, color, effects, mirrored, left, onRelease, onChange }: { left?: number; onRelease?: () => void; channel: Channel; color: Hsl; effects?: readonly ItemEffect[]; mirrored?: boolean; onChange: (channel: Channel, value: number) => void }) {
   const { name, max, unit } = CHANNELS[channel];
   const value = color[channel];
+  const drag = useDrag({ value, max, mirrored, off: left === 0, onValue: next => onChange(channel, next) });
   return (
     <div className="cm-slider-row">
       <label htmlFor={`channel-${channel}`}>{name}{left !== undefined && <small>{left}번</small>}</label>
-      <div className="cm-range-wrap" data-mirrored={mirrored || undefined}>
+      <div className="cm-range-wrap" data-mirrored={mirrored || undefined} {...drag}>
       <input className="cm-range" id={`channel-${channel}`} name={channel} type="range" disabled={left === 0} onBlur={onRelease} min={0} max={max} step={1}
         aria-valuetext={`${value}${unit}`} value={value} onChange={event => onChange(channel, event.currentTarget.valueAsNumber)}
         style={{ "--cm-track": mirrored ? "var(--cm-rule)" : sliderTrack(channel, color) } as CSSProperties} />

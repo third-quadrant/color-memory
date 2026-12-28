@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useAboveKeyboard } from "../lib/above-keyboard";
 import { ApiError } from "../lib/api";
 import { dailyDay, formatDailyDay } from "../lib/color-daily";
 import { MODES, formatPoints } from "../lib/color-game";
@@ -112,6 +113,7 @@ export function RankingDialog({ initial, onClose }: { initial: Board; onClose: (
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => { if (!dialog.current?.open) dialog.current?.showModal(); }, []);
+  useAboveKeyboard(dialog);
   useEffect(() => {
     let current = true;
     fetchRanking(board).then(ranking => { if (current) setLoaded({ id, ranking }); }, error => { if (current) setLoaded({ id, error: failure(error) }); });

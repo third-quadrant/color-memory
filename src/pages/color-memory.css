@@ -152,16 +152,17 @@
   inline-size: 100%;
   block-size: 44px;
   background: transparent;
-  cursor: ew-resize;
-  touch-action: pan-y;
-  -webkit-tap-highlight-color: transparent;
+  pointer-events: none;
 }
 .cm-range::-webkit-slider-runnable-track { block-size: 5px; border-radius: 2px; background: var(--cm-track); outline: 1px solid #ffffff42; }
 .cm-range::-moz-range-track { block-size: 5px; border-radius: 2px; background: var(--cm-track); outline: 1px solid #ffffff42; }
-.cm-range::-webkit-slider-thumb { appearance: none; inline-size: 16px; block-size: 16px; margin-top: -5.5px; border: 2px solid #000; border-radius: 50%; background: #fff; }
-.cm-range::-moz-range-thumb { inline-size: 12px; block-size: 12px; border: 2px solid #000; border-radius: 50%; background: #fff; }
+.cm-range::-webkit-slider-thumb { appearance: none; inline-size: 16px; block-size: 16px; margin-top: -5.5px; border: 2px solid #000; border-radius: 50%; background: #fff; transition: scale 120ms ease-out; }
+.cm-range::-moz-range-thumb { inline-size: 12px; block-size: 12px; border: 2px solid #000; border-radius: 50%; background: #fff; transition: scale 120ms ease-out; }
 
-.cm-range-wrap { position: relative; min-inline-size: 0; }
+.cm-range-wrap { position: relative; min-inline-size: 0; cursor: ew-resize; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+.cm-range-wrap:has(:disabled) { cursor: default; }
+.cm-range-wrap[data-held] .cm-range::-webkit-slider-thumb { scale: 1.35; }
+.cm-range-wrap[data-held] .cm-range::-moz-range-thumb { scale: 1.35; }
 .cm-mark { position: absolute; inset-block-start: 50%; inset-inline-start: calc(8px + (100% - 16px) * var(--cm-at)); pointer-events: none; }
 .cm-mark--range { inline-size: calc((100% - 16px) * (var(--cm-to) - var(--cm-at))); block-size: 19px; translate: 0 -50%; border: 1px solid #ffffffc9; border-radius: 4px; background: linear-gradient(105deg, transparent 20%, #ffffff8f 32%, transparent 44% 70%, #ffffff5c 78%, transparent 88%), linear-gradient(100deg, #ff9ecb73, #ffe9a873, #a5ffdc73, #9cc9ff73, #d3aaff73); box-shadow: 0 0 14px #ffffff52; }
 .cm-mark--point { inline-size: 1px; block-size: 27px; translate: -50% -50%; background: var(--cm-ink); box-shadow: 0 0 9px #fff9; }

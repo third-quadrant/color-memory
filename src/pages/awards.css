@@ -137,7 +137,12 @@
 .ac-links { display: flex; flex-wrap: wrap; gap: 0 18px; }
 .ac .cm-formats { margin: 0; }
 .ac-form { display: grid; gap: 14px; }
-.ac-form label { display: grid; gap: 5px; color: var(--cm-muted); font-size: 13px; }
+.ac-field { position: relative; display: grid; gap: 5px; }
+.ac-field label { color: var(--cm-muted); font-size: 13px; }
+.ac-field button { position: absolute; inset: auto 1px 1px auto; min-inline-size: 60px; block-size: 44px; color: var(--cm-muted); font-size: 13px; cursor: pointer; touch-action: manipulation; }
+.ac-field button:hover { color: var(--cm-ink); }
+.cm-app .ac-field:has(button) input { padding-inline-end: 64px; }
+.ac-field input::-ms-reveal { display: none; }
 .cm-app .ac-form input { inline-size: 100%; min-inline-size: 0; min-block-size: 46px; padding-inline: 12px; border: 1px solid var(--cm-muted); border-radius: 0; background: transparent; color: var(--cm-ink); font-size: 16px; }
 .ac-note { color: var(--cm-muted); font-size: 13px; }
 .ac-note[data-error] { color: #ff8a77; }

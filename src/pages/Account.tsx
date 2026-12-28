@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useAboveKeyboard } from "../lib/above-keyboard";
 import { changePassword, deleteAccount, guestProgress, loadAccount, logIn, logOut, recover, signUp, useAccount } from "../lib/account-client";
 import { LOGIN_RULE, cleanLogin, cleanRecoveryCode, passwordProblem } from "../lib/color-awards";
 import { AwardVault } from "./Awards";
@@ -33,11 +34,12 @@ function AccountForm({ fields, action, note, danger, check, onSubmit }: {
   return (
     <form className="ac-form" onSubmit={submit} noValidate>
       {fields.map(({ name, label, type, autoComplete, maxLength = 100 }) => (
-        <label key={name} htmlFor={`${id}-${name}`}>{label}
+        <div key={name} className="ac-field">
+          <label htmlFor={`${id}-${name}`}>{label}</label>
           <input id={`${id}-${name}`} name={name} type={type && !shown ? type : "text"} autoComplete={autoComplete} maxLength={maxLength} autoCapitalize="none" spellCheck={false} aria-describedby={`${id}-note`} onChange={() => setError("")} />
-        </label>
+          {type && <button type="button" aria-label="비밀번호 보기" aria-pressed={shown} onMouseDown={event => event.preventDefault()} onClick={() => setShown(!shown)}>{shown ? "숨기기" : "보기"}</button>}
+        </div>
       ))}
-      {fields.some(field => field.type) && <button type="button" className="cm-preference-toggle" style={{ justifySelf: "start" }} aria-pressed={shown} onClick={() => setShown(!shown)}>{shown ? "비밀번호 숨기기" : "비밀번호 보기"}</button>}
       {(error || note) && <p id={`${id}-note`} className="ac-note" role="status" data-error={!!error || undefined}>{error || note}</p>}
       <button className={`cm-action ${danger ? "ac-danger" : "cm-action--solid"}`} disabled={busy}>{busy ? "잠시만요" : action}</button>
     </form>
@@ -70,6 +72,7 @@ export function AccountDialog({ still, onClose }: { still: boolean; onClose: () 
   const [guest] = useState(guestProgress);
   const [error, setError] = useState("");
   useEffect(() => { if (!dialog.current?.open) dialog.current?.showModal(); }, []);
+  useAboveKeyboard(dialog);
   useEffect(() => { if (status === "offline") void loadAccount(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const top = useRef<HTMLHeadingElement>(null);
   const shownView = code ? "code" : `${status === "out"}:${view}`;
@@ -77,7 +80,7 @@ export function AccountDialog({ still, onClose }: { still: boolean; onClose: () 
 
   const leave = async (everywhere: boolean) => {
     setError("");
-    try { await logOut(everywhere); setView("main"); } catch (reason) { setError(failure(reason)); }
+    try { await logOut(everywhere); setTab("login"); setView("main"); } catch (reason) { setError(failure(reason)); }
   };
   const back = <button type="button" className="cm-daily-text-button" onClick={() => setView("main")}>뒤로</button>;
   const [title, wide, body]: [string, boolean, ReactNode] = code ? ["복구 코드", false, <CodeNotice key="code" code={code} onDone={() => { setCode(undefined); setView("main"); }} />]
