@@ -1,0 +1,40 @@
+.cm-app { overflow-x: clip; }
+.cm-score-line { display: flex; align-items: baseline; justify-content: end; }
+.cm-result[data-payout] .cm-result-head { min-block-size: calc(clamp(48px, 7.7vw, 104px) + clamp(26px, 3.4vw, 44px) + 88px); align-items: start; padding-block-start: 38px; }
+.cm-stage-head .cm-payout { min-block-size: 1.3em; font: 300 clamp(26px, 3.4vw, 44px)/1.3 var(--cm-serif); color: var(--cm-ink); letter-spacing: -.02em; font-variant-numeric: lining-nums tabular-nums; transform-origin: right center; visibility: hidden; }
+.cm-payout[data-shown] { visibility: visible; }
+
+.sb { position: relative; display: inline-block; margin-inline-start: clamp(8px, 1.2vw, 18px); font-size: clamp(27px, 4.3vw, 58px); }
+.sb-stamp { position: relative; z-index: 1; display: inline-block; transform-origin: 40% 60%; }
+.sb b { font: 300 1em/1 var(--cm-serif); letter-spacing: -.03em; font-variant-numeric: lining-nums; }
+.sb small { position: absolute; inset: auto auto calc(100% - 1px) 0; inline-size: 100%; font: 400 12px/1.2 var(--font-body); text-align: center; white-space: nowrap; }
+.sb[data-kind="gilding"] { color: #f6d98d; }
+.sb[data-kind="gilding"] b { background: linear-gradient(105deg, #c9973a, #fff0bd 38%, #e0ae4c 55%, #fff6d6 72%, #c9973a) 0 0 / 260% 100%; background-clip: text; -webkit-text-fill-color: transparent; }
+.sb[data-kind="signature"] b { font-weight: 400; text-shadow: 0 0 26px #fff9; }
+.sb[data-missed] { color: var(--cm-muted); }
+.sb[data-missed] b { text-shadow: none; }
+.sb-sign { position: absolute; inset: calc(100% - 12px) -8% auto; inline-size: 116%; block-size: .34em; overflow: visible; fill: none; stroke: var(--cm-ink); stroke-width: 1.8; stroke-linecap: round; }
+.sb-sign path { stroke-dasharray: 1; vector-effect: non-scaling-stroke; }
+.sb-fleck, .sb-wash { position: absolute; inset: 50% auto auto 50%; pointer-events: none; opacity: 0; }
+.sb-fleck { inline-size: calc(15px * var(--size)); block-size: calc(4px * var(--size)); margin: -2px; border-radius: 60% 30% 50% 20%; animation: sb-fly 720ms var(--delay) cubic-bezier(.1,.7,.3,1) both; }
+.sb-ring { position: absolute; inset: -8px -12px; border: 1.5px solid #e6bd62; pointer-events: none; opacity: 0; animation: sb-ring 900ms 120ms cubic-bezier(.15,.7,.3,1) both; }
+.sb-ring + .sb-ring { animation-delay: 260ms; }
+.sb-wash { inline-size: 440px; block-size: 300px; margin: -150px -220px; background: radial-gradient(closest-side, var(--wash), transparent); animation: sb-wash 700ms ease-out both; }
+.sb:not([data-still]) .sb-stamp { animation: sb-stamp 430ms cubic-bezier(.3,0,.2,1) both; }
+.sb:is([data-kind="gilding"], [data-kind="signature"]):not([data-still]) .sb-stamp { animation-name: sb-slam; animation-duration: 560ms; }
+.sb[data-missed]:not([data-still]) .sb-stamp { animation: sb-drop 620ms ease-in both; }
+.sb[data-kind="gilding"]:not([data-still]) b { animation: sb-shine 1300ms 160ms ease-out both; }
+.sb:not([data-still]) .sb-sign path { animation: sb-write 620ms 190ms cubic-bezier(.5,0,.3,1) both; }
+.cm-app[data-effects="on"] .cm-live-score[data-hit] { animation: sb-total 460ms ease-out; transform-origin: left center; }
+.cm-live-score { display: inline-block; }
+
+@keyframes sb-stamp { 0% { opacity: 0; transform: scale(2.7) rotate(-7deg); } 34% { opacity: 1; transform: scale(.9) rotate(1deg); } 62% { transform: scale(1.07); } 100% { transform: none; } }
+@keyframes sb-slam { 0% { opacity: 0; transform: scale(5) rotate(-12deg); } 30% { opacity: 1; transform: scale(.84) rotate(2deg); } 54% { transform: scale(1.18); } 100% { transform: none; } }
+@keyframes sb-drop { 0% { opacity: 0; transform: translateY(-26px); } 45% { opacity: 1; transform: none; } 62% { transform: translateY(5px) rotate(-8deg); } 100% { transform: none; } }
+@keyframes sb-fly { 0% { opacity: 0; transform: rotate(var(--turn)) scaleX(.3); } 16% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--x), var(--y)) rotate(var(--turn)) scaleX(1.5); } }
+@keyframes sb-ring { 0% { opacity: 0; transform: scale(.7); } 18% { opacity: 1; } 100% { opacity: 0; transform: scale(2.1, 2.3); } }
+@keyframes sb-wash { 0% { opacity: 0; transform: scale(.3); } 22% { opacity: .62; } 100% { opacity: 0; transform: scale(1.25); } }
+@keyframes sb-shine { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@keyframes sb-write { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes sb-total { 25% { transform: scale(1.22); } }
+@media (max-width: 620px) { .cm-result[data-payout] .cm-result-head { min-block-size: 158px; padding-block-start: 34px; } }

@@ -71,7 +71,10 @@
 .cr-none { display: grid; place-items: center; background: #141414; color: var(--cm-muted); font-size: 12px; }
 .cr-score { display: grid; align-content: center; justify-items: end; }
 .cr-score strong { font: 300 clamp(32px, 5.4vw, 66px)/1 var(--cm-serif); letter-spacing: -.04em; font-variant-numeric: lining-nums tabular-nums; }
-.cr-score small { color: var(--cm-muted); font-size: 11px; white-space: nowrap; }
+.cr-score .sb { margin: 0; font-size: clamp(17px, 2vw, 24px); line-height: 1; }
+.cr-score .sb-stamp { display: flex; flex-direction: row-reverse; align-items: baseline; gap: 5px; }
+.cr-score .sb small { position: static; inline-size: auto; }
+.cr-score .sb-sign { display: none; }
 
 .cr-log { display: flex; flex-wrap: wrap; gap: 6px 24px; margin: 22px 0 0; padding: 0; list-style: none; }
 .cr-log li { display: flex; align-items: center; gap: 8px; font-size: 14px; }

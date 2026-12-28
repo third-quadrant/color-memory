@@ -46,6 +46,38 @@ export const scoringBar = ({ threshold }: SurvivalRound, items: readonly ItemId[
 // Multiplying by the levels climbed means skipping ahead never costs points against a slower climb.
 export const roundPoints = (result: Graded, round: SurvivalRound) => clears(result, round) && !signatureMissed(shownAccuracy(result), result.items) ? shownAccuracy(result) * pointMultiplier(round, result.items) : 0;
 
+/** Whether an exposure used in the round before doubled the time to look. */
+export const isExposed = ({ level, exposureMs }: SurvivalRound) => exposureMs > survivalExposureMs(level);
+
+export type ScoreStep = { kind: "round" | "gilding" | "signature"; factor: number; points: number };
+/** Each multiplier in the order it is shown, with the points reached after it. */
+export function scoreSteps(result: Graded, round: SurvivalRound): ScoreStep[] {
+  if (clears(result, round) && signatureMissed(shownAccuracy(result), result.items)) return [{ kind: "signature", factor: 0, points: 0 }];
+  const total = roundPoints(result, round);
+  if (!total) return [];
+  const boost = itemBoost(result.items);
+  const steps: ScoreStep[] = [];
+  if (round.step > 1) steps.push({ kind: "round", factor: round.step, points: total / boost });
+  if (boost > 1) steps.push({ kind: usedIn(result, "signature") ? "signature" : "gilding", factor: boost, points: total });
+  return steps;
+}
+
+/** `next` is missing where the run would end. */
+export type NextCase = { from: number; to: number; next?: SurvivalRound };
+/** What the next round could be for every accuracy this one might still reach, best first. */
+export function nextRoundCases(results: readonly Graded[], items: readonly ItemId[]): NextCase[] {
+  const now = survivalRounds(results).at(-1)!;
+  const cases: NextCase[] = [];
+  for (let shown = 100; shown >= 0; shown--) {
+    const result = { exact: shown === 100, accuracy: shown, items };
+    const next = survives(result, now) ? survivalRounds([...results, result]).at(-1)! : undefined;
+    const last = cases.at(-1);
+    if (last && last.next?.level === next?.level) last.from = shown;
+    else cases.push({ from: shown, to: shown, next });
+  }
+  return cases;
+}
+
 /** How many items each round offers. Full color also pays out once enough points build up without one. */
 export function itemOffers(mode: ModeId, results: readonly Graded[]): number[] {
   const rounds = survivalRounds(results);

@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { inquiryStatus, settings } from "../src/content";
 import { canMove } from "../src/lib/status";
 import { type Bindings, bad, clean, describeError, ownerOnly, rateLimited } from "./lib";
+import account from "./account";
 import ranking from "./ranking";
 import rooms from "./rooms";
 import { mountSettings } from "./settings";
@@ -17,6 +18,7 @@ app.use("*", async (c, next) => {
 
 app.get("/health", c => c.json({ ok: true }));
 
+app.route("/account", account);
 app.route("/ranking", ranking);
 app.route("/rooms", rooms);
 

@@ -5,10 +5,11 @@ import { BOT_LEVELS, BOT_LEVEL_IDS, BOT_NAMES, type BotLevel } from "../lib/colo
 import { MODES, ROUND_COUNT, formatPoints, initialGuess, type Channel, type Hsl, type ModeId } from "../lib/color-game";
 import { illusionSurround, type Variant } from "../lib/color-illusion";
 import { AFTERIMAGE_MS, ITEM_SCORE, itemEffect, signatureMissed, type ItemEffect, type ItemId } from "../lib/color-items";
-import { playTimeline, scoreRevealProgress } from "../lib/color-motion";
+import { RUSH_MS, playTimeline, scoreRevealProgress } from "../lib/color-motion";
+import { recordGame } from "../lib/account-client";
 import { cleanNickname } from "../lib/color-ranking";
 import {
-  ATTACKS, FRESCO_MOVES, LAST_ROUND, MAX_ATTACKS, MAX_PLAYERS, ROOM_PAIR_SCORE, handItem, isAttack, isHelper, parseRoomCode, roomBoost, standings,
+  ATTACKS, FRESCO_MOVES, LAST_ROUND, MAX_ATTACKS, MAX_PLAYERS, ROOM_PAIR_SCORE, handItem, isAttack, isHelper, parseRoomCode, roomBoost, roomExposure, standings,
   type AttackId, type HandId, type RoomAttack, type RoomGuess, type RoomSettings, type RoomState,
 } from "../lib/color-room";
 import { shownAccuracy } from "../lib/color-survival";
@@ -18,8 +19,12 @@ import { CopyLink } from "./ColorDaily";
 import { ItemIcon, ItemsUsed, unusable } from "./ColorItems";
 import { Choices, failure, modeNames } from "./ColorRanking";
 import { LiveScore } from "./ColorResult";
+import { AwardReveal } from "./Awards";
 import ItemDock from "./ItemDock";
-import { Diptych, GameSample, Slider, Switch, useGamePreferences } from "./ColorStage";
+import StageFrame, { castItem } from "./StageFrame";
+import { Multiplier } from "./ScoreBoost";
+import { RoundFacts } from "./RoundBriefing";
+import { AfterimageVeil, Diptych, GameSample, Slider, Switch, useGamePreferences } from "./ColorStage";
 import "./color-room.css";
 
 const ITEM_RULE = `${ITEM_SCORE}점 이상이거나 꼴찌면 1개, ${ROOM_PAIR_SCORE}점 이상이면 2개 중 하나를 골라 얻어요`;
@@ -31,9 +36,9 @@ const isBot = (state: RoomState, seat: number) => state.players.some(player => p
 /** The hand without cards already played, until the room answers with the hand it has left. */
 const handAfter = (hand: readonly HandId[], played?: { items: readonly HandId[]; held: number }) =>
   played?.held === hand.length ? played.items.reduce<readonly HandId[]>((cards, id) => cards.filter((_, index) => index !== cards.indexOf(id)), hand) : hand;
-// Every name it was scored with, next to what became of the points.
-const boostLabel = ({ items, shown }: RoomGuess) => signatureMissed(shown, items) ? "서명 실패"
-  : roomBoost(items) > 1 ? `${handItem(items.includes("signature") ? "signature" : "gilding").name} ×${roomBoost(items)}` : undefined;
+// What an item made of the points: 0 for a signature that fell short.
+const boostOf = ({ items, shown }: RoomGuess) => roomBoost(items) === 1 && !signatureMissed(shown, items) ? undefined
+  : { kind: items.includes("signature") ? "signature" as const : "gilding" as const, factor: signatureMissed(shown, items) ? 0 : roomBoost(items) };
 
 export function RoomEntry({ mode, variant }: { mode: ModeId; variant: Variant }) {
   const navigate = useNavigate();
@@ -267,6 +272,7 @@ function RoundPlay({ room, state, me, points, audio, reduced, preferences }: { r
   const [spendingNow, setSpendingNow] = useState(false);
   const [played, setPlayed] = useState<{ items: readonly HandId[]; held: number }>();
   const [replaying, setReplaying] = useState(false);
+  const [veiled, setVeiled] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState("");
   const spending = useRef<Promise<unknown>>(undefined);
@@ -307,23 +313,27 @@ function RoundPlay({ room, state, me, points, audio, reduced, preferences }: { r
   const waiting = state.players.filter(player => player.present || player.submitted);
   const done = waiting.filter(player => player.submitted || (player.seat === me.seat && stage === "wait")).length;
   const whyNot = (id: HandId) => isHelper(id) ? unusable(id, mode, used) : isAttack(id) ? "결과 화면에서 상대에게 써요" : "결과 화면에서 써요";
-  const spend = (id: ItemId) => {
-    audio.playItem(id);
+  const spend = (id: ItemId, from: HTMLElement) => {
+    castItem({ id, from, use: used.length, audio, still: reduced });
     setUsed([...used, effectOf(id, used)]);
     setSpendingNow(true);
     setPlayed({ items: [id], held: me.hand.length });
     setError("");
-    if (id === "afterimage") setReplaying(true);
+    if (id === "afterimage") setVeiled(true);
     if (id === "diptych") setPair({ other: guess, side: 0 });
     spending.current = send("use", { round, item: id }).then(result => {
       setSpendingNow(false);
       if (!result.error) return;
       setUsed(used);
       setPlayed(undefined);
+      setVeiled(false);
       if (id === "diptych") setPair(undefined);
       setError(result.error);
     });
   };
+  const sample = pair
+    ? <Diptych color={guess} other={pair.other} side={pair.side} surround={surround("reproduce")} onSwitch={() => { setGuess(pair.other); setPair({ other: guess, side: pair.side ? 0 : 1 }); }} />
+    : <GameSample kind="guess" color={guess} surround={surround("reproduce")} />;
   const moving = useRef<Channel>(undefined);
   const change = useCallback((channel: Channel, value: number) => {
     moving.current = channel;
@@ -350,27 +360,28 @@ function RoundPlay({ room, state, me, points, audio, reduced, preferences }: { r
     <Mast state={state} points={points} />
     {stage === "countdown" ? <div className="cr-stage" key={stage}>
       <div className="cm-stage-head"><h1 id="game-title" ref={title} tabIndex={-1}>{round}라운드</h1><Remaining until={startsAt} clock={clock} label="시작까지 남은 시간" onSecond={left => { if (left > 0 && left < 4) audio.play("tick"); }} /></div>
-      <div className="cr-ready-stage">{attacks.length ? <Hindrances state={state} attacks={attacks} /> : <p>곧 목표색이 나와요.</p>}</div>
+      <div className="cr-ready-stage"><RoundFacts exposureMs={me.exposure} factor={me.exposure / roomExposure(round, false, [])} />{attacks.length > 0 && <Hindrances state={state} attacks={attacks} />}</div>
     </div> : stage === "memory" ? <>
       <div className="cm-stage-head"><h1 id="game-title" ref={title} tabIndex={-1}>목표색을 기억하세요</h1><Remaining until={memoryEnd} clock={clock} tenths label="남은 기억 시간" /></div>
       <GameSample kind="target" color={target} surround={surround("memory")} dots={hit("pointillism")} />
     </> : stage === "reproduce" ? <>
       <div className="cm-stage-head"><h1 id="game-title" ref={title} tabIndex={-1}>기억한 색을 맞추세요</h1><Remaining until={me.deadline} clock={clock} label="남은 시간" onSecond={left => { if (left > 0 && left < 6) audio.play("tick"); }} /></div>
-      {replaying ? <GameSample kind="target" color={target} surround={surround("memory")} /> : pair
-        ? <Diptych color={guess} other={pair.other} side={pair.side} surround={surround("reproduce")} onSwitch={() => { setGuess(pair.other); setPair({ other: guess, side: pair.side ? 0 : 1 }); }} />
-        : <GameSample kind="guess" color={guess} surround={surround("reproduce")} />}
+      <StageFrame used={used} name={state.players.find(player => player.seat === me.seat)?.name} signable={state.items} color={guess}>
+        {replaying ? <GameSample kind="target" color={target} surround={surround("memory")} />
+          : veiled ? <AfterimageVeil surround={surround("reproduce")} onLook={() => { audio.playItem("afterimage"); setVeiled(false); setReplaying(true); }}>{sample}</AfterimageVeil> : sample}
+      </StageFrame>
       {used.length > 0 && <ItemsUsed used={used} info={handItem} mirrored={hit("print")} />}
-      <div className="cm-play-actions" inert={replaying}>
+      <div className="cm-play-actions" inert={replaying || veiled} data-veiled={veiled || undefined}>
         <div className="cm-controls" role="group" aria-label="색상 조절">
           {MODES.find(item => item.id === mode)!.channels.map(channel => <Slider key={channel} channel={channel} color={guess} effects={used} mirrored={hit("print")} onChange={change}
             left={fresco ? Math.max(0, FRESCO_MOVES - (moves[channel] ?? 0)) : undefined} onRelease={fresco ? release : undefined} />)}
         </div>
-        <button className="cm-action" onClick={() => setSent(true)}>색 제출</button>
+        <button className="cm-action" data-moves-on onClick={() => setSent(true)}>색 제출</button>
       </div>
       <p className="cr-note" role="status">{error || `${waiting.length}명 중 ${done}명이 제출했어요.`}</p>
       {preferences}
       {state.items && <ItemDock items={handAfter(me.hand, played)} info={handItem} still={reduced} audio={audio} isOff={whyNot}
-        actions={(id, close) => whyNot(id) ? <p>{whyNot(id)}</p> : <button type="button" className="cm-action" disabled={replaying || spendingNow} onClick={() => { close(); if (isHelper(id)) spend(id); }}>쓰기</button>} />}
+        actions={(id, close) => veiled ? <p>잔상을 먼저 눌러서 봐 주세요</p> : whyNot(id) ? <p>{whyNot(id)}</p> : <button type="button" className="cm-action" disabled={replaying || spendingNow} onClick={event => { if (isHelper(id)) spend(id, event.currentTarget); close(); }}>쓰기</button>} />}
     </> : <>
       <div className="cm-stage-head"><h1 id="game-title" ref={title} tabIndex={-1}>{stage === "late" ? "시간이 지났어요" : "제출했어요"}</h1></div>
       {stage === "wait" && <GameSample kind="guess" color={me.guess ?? guess} />}
@@ -443,27 +454,39 @@ function Reveal({ room, state, me, gained, audio, reduced, controls }: {
   const [ready, setReady] = useState(false);
   const locked = progress >= 1;
   const { target, guesses } = state.rounds.at(-1)!;
+  // The cards on offer cover the screen, so they wait until the multipliers have been seen.
+  const showy = !reduced && guesses.some(boostOf);
+  const [seen, setSeen] = useState(!showy);
+  useEffect(() => {
+    if (!locked) return;
+    const timer = setTimeout(() => setSeen(true), showy ? 1200 : 0);
+    return () => clearTimeout(timer);
+  }, [locked, showy]);
   const before = standings(state.players, state.rounds.slice(0, -1));
   const after = standings(state.players, state.rounds);
   const own = guesses.find(guess => guess.seat === me.seat);
   const ownShown = own?.shown ?? 0;
+  const { kind: boost, factor } = (own && boostOf(own)) ?? {};
   const list = useRef<HTMLOListElement>(null);
+  const hurry = useRef<(ms: number) => void>(undefined);
   const tops = useRef(new Map<string, number>());
   const last = state.round >= LAST_ROUND;
 
   useLayoutEffect(() => {
     window.scrollTo({ top: 0, behavior: "instant" });
-    const chime = () => audio.play(highestMilestone(ownShown, ownShown === 100));
+    const chime = () => audio.play(boost ? factor ? boost : "missed" : highestMilestone(ownShown, ownShown === 100));
     if (reduced) { setProgress(1); chime(); return; }
     let heard = 0;
-    return playTimeline(REVEAL_COUNT_MS, value => {
+    const stop = playTimeline(REVEAL_COUNT_MS, value => {
       const next = scoreRevealProgress(value);
       const score = Math.floor(ownShown * next);
       if (score > heard) audio.play("tick");
       heard = score;
       setProgress(next);
     }, chime, 250);
-  }, [audio, ownShown, reduced]);
+    hurry.current = stop.hurry;
+    return stop;
+  }, [audio, boost, factor, ownShown, reduced]);
 
   // Rows glide to their new places once the totals are in.
   useLayoutEffect(() => {
@@ -476,7 +499,11 @@ function Reveal({ room, state, me, gained, audio, reduced, controls }: {
   });
 
   const count = (value: number) => locked ? value : Math.floor(value * progress);
-  const total = (seat: number) => (before.find(row => row.seat === seat)?.points ?? 0) + count(guesses.find(guess => guess.seat === seat)?.points ?? 0);
+  // An item's multiplier joins in when it lands, so the total jumps with it.
+  const total = (seat: number) => {
+    const guess = guesses.find(entry => entry.seat === seat);
+    return (before.find(row => row.seat === seat)?.points ?? 0) + (locked ? guess?.points ?? 0 : count(guess?.shown ?? 0));
+  };
   const here = state.players.filter(player => player.present && !player.bot);
   const isReady = ready || !!state.players.find(player => player.seat === me.seat)?.ready;
   return <>
@@ -487,6 +514,7 @@ function Reveal({ room, state, me, gained, audio, reduced, controls }: {
       <ol ref={list}>
         {(locked ? after : before).map(({ seat, name, rank }) => {
           const guess = guesses.find(entry => entry.seat === seat);
+          const boosted = guess && boostOf(guess);
           const suffered = state.attacks.filter(attack => attack.round === state.round && attack.to === seat && !attack.blocked);
           return (
             <li key={seat} data-seat={seat} data-mine={seat === me.seat || undefined}>
@@ -498,13 +526,14 @@ function Reveal({ room, state, me, gained, audio, reduced, controls }: {
                 {guess ? <span role="img" aria-label={`${name} 님이 고른 색`} style={{ background: css(guess.guess) }} /> : <span className="cr-none">못 냈어요</span>}
                 <span style={{ background: css(target) }} />
               </div>
-              <div className="cr-score"><strong>{guess ? count(guess.shown) : "—"}</strong>{locked && guess && boostLabel(guess) && <small>{boostLabel(guess)}</small>}</div>
+              <div className="cr-score"><strong>{guess ? count(guess.shown) : "—"}</strong>{locked && boosted && <><Multiplier {...boosted} colors={[css(target), css(guess.guess)]} still={reduced} /><span className="sr-only">{handItem(boosted.kind).name} {boosted.factor}배</span></>}</div>
             </li>
           );
         })}
       </ol>
+      {!locked && <div className="cr-next"><p /><button className="cm-action cm-action--solid" onClick={() => hurry.current?.(RUSH_MS)}>다음</button></div>}
       {locked && <>
-        {state.items && !last && <AttackPanel room={room} state={state} me={me} gained={gained} audio={audio} reduced={reduced} />}
+        {state.items && !last && seen && <AttackPanel room={room} state={state} me={me} gained={gained} audio={audio} reduced={reduced} />}
         <div className="cr-next">
           <p><NextIn until={state.nextAt} clock={room.clock} alone={here.length < 2} /></p>
           <button className="cm-action cm-action--solid" disabled={isReady} onClick={async () => {
@@ -558,6 +587,20 @@ function Over({ room, state, me, controls }: { room: RoomLink; state: RoomState;
   );
 }
 
+/** What this player did in a finished room game, for the awards. */
+function recordRoom({ rounds, players, attacks, mode, variant }: RoomState, seat: number, id: string) {
+  const moves = rounds.flatMap(({ target, guesses }, index) => {
+    const own = guesses.find(guess => guess.seat === seat);
+    return own ? [{ target, guess: own.guess, items: own.items, hits: attacks.filter(attack => attack.round === index + 1 && attack.to === seat && !attack.blocked).length }] : [];
+  });
+  if (!moves.length) return;
+  const played = players.filter(player => rounds.some(round => round.guesses.some(guess => guess.seat === player.seat)));
+  const rowsBefore = standings(played, rounds.slice(0, -1)), before = rowsBefore.find(row => row.seat === seat);
+  const wasLast = !!before && before.rank > 1 && rowsBefore.every(row => row.points >= before.points);
+  const comeback = rounds.length === ROUND_COUNT && played.filter(player => !player.bot).length > 1 && wasLast && standings(played, rounds).find(row => row.seat === seat)?.rank === 1;
+  recordGame({ id, at: Date.now(), kind: "room", mode, variant, comeback, moves });
+}
+
 export default function ColorRoom({ code }: { code: string }) {
   const navigate = useNavigate();
   const room = useRoom(code);
@@ -581,6 +624,10 @@ export default function ColorRoom({ code }: { code: string }) {
     return () => removeEventListener("beforeunload", warn);
   }, [inGame]);
 
+  const over = state?.status === "over" ? state : undefined;
+  const finished = over && `room:${code}:${over.game}`;
+  useEffect(() => { if (over?.me && finished) recordRoom(over, over.me.seat, finished); }, [finished, !!over?.me]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const leave = () => {
     if (me) void leaveRoom(code);
     navigate({ search: "?play=multi" });
@@ -603,6 +650,7 @@ export default function ColorRoom({ code }: { code: string }) {
             : <RoundPlay key={roundKey} room={room} state={state} me={me} points={points} audio={audio} reduced={reduced} preferences={preferences} />}
         </main>
       </div>
+      <AwardReveal hold={inGame} still={reduced} audio={audio} />
     </div>
   );
 }

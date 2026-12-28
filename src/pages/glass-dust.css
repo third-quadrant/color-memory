@@ -1,0 +1,66 @@
+@font-face {
+  font-family: "AreumdriFlowerTree";
+  src: url("https://cdn.jsdelivr.net/gh/projectnoonnu/naverfont_04@1.0/Flower_tree.woff") format("woff");
+  font-weight: normal;
+  font-display: swap;
+}
+
+.gd-layer { position: fixed; z-index: 6; inset: 0; overflow: hidden; pointer-events: none; }
+.gd-layer canvas { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; }
+.gd-layer .gc { position: fixed; }
+.gd-pane {
+  position: absolute; inset: 0;
+  background:
+    linear-gradient(112deg, transparent 18%, #ffffff8c 26%, #ffffff1f 33%, transparent 34% 58%, #ffffff66 63%, transparent 71%),
+    linear-gradient(115deg, #ff9ecb59, #ffe9a859 24%, #a5ffdc59 46%, #9cc9ff59 68%, #d3aaff59),
+    #d9dee6;
+  border-inline: 3px solid #fff;
+  box-shadow: 0 0 60px #ffffffb0;
+}
+
+.cm-stage-frame { --cm-name-room: 80cqi; position: relative; container-type: inline-size; }
+.cm-stage-frame:has([data-surround]) { --cm-name-room: 52cqi; }
+.cm-stage-frame[data-framed] { margin-block-end: 24px; }
+.cm-veiled { display: grid; }
+.cm-veiled > * { grid-area: 1 / 1; min-inline-size: 0; }
+.cm-veiled > .cm-sample { --cm-surround: transparent; z-index: 1; }
+.cm-gilt { position: absolute; inset: -9px; inline-size: calc(100% + 18px); block-size: calc(100% + 18px); overflow: visible; fill: none; stroke: #e6bd62; stroke-width: 1.5; pointer-events: none; }
+.cm-gilt rect { inline-size: calc(100% - 2px); block-size: calc(100% - 2px); stroke-dasharray: 1; }
+.cm-halo { position: absolute; inset: -11px; border: 2px solid var(--cm-now); box-shadow: 0 0 20px 1px var(--cm-now), inset 0 0 7px -1px var(--cm-now); pointer-events: none; }
+.cm-sign { position: absolute; inset: auto clamp(6px, .9vw, 12px) clamp(3px, .5vw, 7px) auto; max-inline-size: calc(100% - 24px); pointer-events: none; }
+.cm-stage-frame:has([data-surround]) .cm-sign { inset-inline-end: calc(clamp(42px, 19%, 230px) + 6px); inset-block-end: calc(clamp(32px, 7svh, 65px) + 3px); }
+.cm-sign-name {
+  display: block; padding: .18em .3em .22em .2em; font-size: min(clamp(17px, 1.9vw, 24px), var(--cm-name-room) / var(--cm-letters)); line-height: 1.2; letter-spacing: -.01em; white-space: nowrap;
+  color: transparent; background-clip: text; -webkit-background-clip: text; background-size: 260% 100%;
+}
+.cm-sign-name[data-ink="light"] { background-image: linear-gradient(105deg, #fff, #ffe3f1 14%, #fff6d8 28%, #e2fff4 42%, #e0f0ff 56%, #f1e6ff 70%, #fff 84%, #ffe3f1); }
+.cm-sign-name[data-ink="dark"] { background-image: linear-gradient(105deg, #0c0c10, #3a0a26 14%, #352400 28%, #003021 42%, #02264a 56%, #270b4a 70%, #0c0c10 84%, #3a0a26); }
+.rb-open[data-lit] { text-shadow: 0 0 10px #ffe7b0, 0 0 22px #ffcf7a; color: #fff3d6; }
+
+.cm-app[data-effects="on"] {
+  & .cm-mark { animation: cm-mark-in 220ms var(--cm-form, 0ms) ease-out backwards; }
+  & .cm-mark--range { animation: gd-film 420ms var(--cm-form, 0ms) cubic-bezier(.2,.7,.3,1) backwards; }
+  & .cm-item-used li { animation: cm-mark-in 260ms var(--cm-form, 0ms) ease-out backwards; }
+  & .cm-item-used li[data-item="critique"] .cm-item-direction { animation: gd-line 320ms calc(var(--cm-form, 0ms) + 80ms + var(--cm-line) * 210ms) ease-out backwards; }
+  & .cm-gilt rect { animation: gd-trace 700ms 680ms cubic-bezier(.42,0,.58,1) backwards; }
+  & .cm-halo { animation: gd-halo 620ms 700ms ease-out backwards; }
+  & .cm-sign-name { animation: gd-write 680ms 730ms cubic-bezier(.4,.1,.5,.95) backwards, gd-shift 7s linear infinite alternate; }
+  & .rb-open[data-lit] { animation: gd-lit 900ms 640ms ease-out backwards; }
+  & .cm-round-number { transition: text-shadow 500ms; }
+}
+.cm-app[data-cast="exposure"] .cm-round-number { animation: gd-lit 900ms 640ms ease-out backwards; }
+.cm-app[data-cast="diptych"] .cm-diptych { animation: gd-part 260ms 960ms cubic-bezier(.3,.6,.3,1) backwards; }
+.cm-app[data-cast="diptych"] .cm-diptych button { animation: gd-seat 260ms 960ms cubic-bezier(.3,.6,.3,1) backwards; }
+.cm-app[data-cast="diptych"] .cm-diptych button::after { animation: cm-mark-in 200ms 1040ms backwards; }
+
+@keyframes gd-film { from { opacity: 0; clip-path: inset(-20px 100% -20px 0); } to { clip-path: inset(-20px -20px -20px 0); } }
+@keyframes gd-line { from { opacity: 0; transform: translateX(-7px); } }
+@keyframes gd-veil { from { opacity: 0; } }
+@keyframes gd-trace { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes gd-halo { from { opacity: 0; box-shadow: 0 0 54px 12px var(--cm-now); } }
+@keyframes gd-write { from { clip-path: inset(-20% 100% -20% 0); } to { clip-path: inset(-20% -10% -20% 0); } }
+@keyframes gd-shift { from { background-position: 0 0; } to { background-position: 100% 0; } }
+@keyframes gd-lit { from { text-shadow: none; } 35% { text-shadow: 0 0 6px #fff, 0 0 18px #ffe7b0, 0 0 44px #ffcf7a; color: #fff; } }
+@keyframes gd-part { from { gap: 0; } }
+@keyframes gd-seat { from { padding-block-end: 0; } }
+.cm-sample:not([data-surround]) .cm-diptych { min-block-size: var(--cm-sample-height); }

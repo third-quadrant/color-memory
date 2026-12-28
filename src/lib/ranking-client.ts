@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import { api } from "./api";
 import { boardId, type Board, type Move, type Ranking, type Submitted } from "./color-ranking";
 
@@ -18,15 +19,46 @@ export function readPlayerKey() {
   return playerKey;
 }
 
+let nickname: string | undefined;
+const readers = new Set<() => void>();
 export function readNickname() {
-  try { return localStorage.getItem(NICKNAME_KEY) ?? ""; } catch { return ""; }
+  try { nickname ??= localStorage.getItem(NICKNAME_KEY) ?? ""; } catch { /* Kept for this visit only. */ }
+  return nickname ?? "";
 }
-export function saveNickname(nickname: string) {
-  try { localStorage.setItem(NICKNAME_KEY, nickname); } catch { /* Kept for this visit only. */ }
+export function saveNickname(next: string) {
+  nickname = next;
+  try { localStorage.setItem(NICKNAME_KEY, next); } catch { /* Kept for this visit only. */ }
+  readers.forEach(read => read());
+}
+export const useNickname = () => useSyncExternalStore(read => { readers.add(read); return () => readers.delete(read); }, readNickname);
+
+/** Who is signed in here. The token goes with every request, so a nickname belongs to the account. */
+export type SignIn = { token: string; login: string; /** The nickname stays with this browser after signing out. */ linked?: boolean };
+const SIGN_IN_KEY = "color-memory.session.v1";
+let signIn: SignIn | undefined;
+let signInRead = false;
+export function readSignIn(fresh = false): SignIn | undefined {
+  if (signInRead && !fresh) return signIn;
+  signInRead = true;
+  try {
+    const kept = JSON.parse(localStorage.getItem(SIGN_IN_KEY) ?? "null") as SignIn | null;
+    signIn = kept?.token && kept.login ? kept : undefined;
+  } catch { /* Kept for this visit only. */ }
+  return signIn;
+}
+export function saveSignIn(next?: SignIn) {
+  signIn = next;
+  signInRead = true;
+  try { if (next) localStorage.setItem(SIGN_IN_KEY, JSON.stringify(next)); else localStorage.removeItem(SIGN_IN_KEY); } catch { /* Kept for this visit only. */ }
+}
+export const isSignInKey = (key: string | null) => key === SIGN_IN_KEY || key === null;
+export function playerHeaders(): Record<string, string> {
+  const token = readSignIn()?.token;
+  return { "content-type": "application/json", "x-player-key": readPlayerKey(), ...(token && { "x-session": token }) };
 }
 
 const call = <T,>(path: string, body?: unknown) => api<T>(`${GAME_HOST}/api/ranking${path}`, {
-  headers: { "content-type": "application/json", "x-player-key": readPlayerKey() },
+  headers: playerHeaders(),
   ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }),
 });
 

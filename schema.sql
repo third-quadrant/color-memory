@@ -104,3 +104,31 @@ CREATE TABLE IF NOT EXISTS name_check (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS name_check_created ON name_check (created_at);
+
+-- 어워드를 모으는 계정. 이메일과 전화번호는 받지 않는다. 비밀번호와 복구 코드는 되돌릴 수 없는 값으로만 남는다.
+-- owner 는 이 계정이 랭킹에서 쓰는 ranking_player.owner, progress 는 색·아이템 기록과 받은 어워드(JSON)다.
+CREATE TABLE IF NOT EXISTS account (
+  id TEXT PRIMARY KEY,
+  login TEXT NOT NULL UNIQUE,
+  password TEXT NOT NULL,
+  recovery TEXT NOT NULL,
+  owner TEXT NOT NULL UNIQUE,
+  progress TEXT NOT NULL DEFAULT '{}',
+  stamp TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- 로그인한 브라우저. 토큰은 해시로만 남고 시각은 밀리초다.
+CREATE TABLE IF NOT EXISTS account_session (
+  token TEXT PRIMARY KEY,
+  account TEXT NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS account_session_account ON account_session (account);
+
+-- 이미 어워드에 센 게임. 같은 게임을 두 번 세지 않는다.
+CREATE TABLE IF NOT EXISTS account_game (
+  account TEXT NOT NULL,
+  id TEXT NOT NULL,
+  PRIMARY KEY (account, id)
+) WITHOUT ROWID;

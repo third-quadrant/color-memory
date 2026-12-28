@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { ColorAudio, readSoundEnabled, saveSoundEnabled } from "../lib/color-audio";
 import { CHANNELS, sliderTrack, type Channel, type Hsl } from "../lib/color-game";
 import type { ItemEffect } from "../lib/color-items";
@@ -12,6 +12,18 @@ export function GameSample({ color, kind, surround, dots }: { color?: Hsl; kind:
     <div className={`cm-sample${kind === "target" ? " cm-memory-sample" : ""}`} data-surround={surround ? "illusion" : undefined} data-dots={dots || undefined}
       style={surround ? { "--cm-surround": surround } as CSSProperties : undefined}>
       {color && <Swatch rgb={renderedRgb(color)} kind={kind} />}
+    </div>
+  );
+}
+
+/** Lies over the color until the player is ready to look. */
+export function AfterimageVeil({ surround, onLook, children }: { surround?: string; onLook: () => void; children: ReactNode }) {
+  return (
+    <div className="cm-veiled">
+      <div inert>{children}</div>
+      <div className="cm-sample" data-surround={surround ? "illusion" : undefined}>
+        <button type="button" className="cm-veil" autoFocus onClick={onLook}>눌러서 잔상 사용</button>
+      </div>
     </div>
   );
 }

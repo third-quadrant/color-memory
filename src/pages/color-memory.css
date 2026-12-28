@@ -163,7 +163,7 @@
 
 .cm-range-wrap { position: relative; min-inline-size: 0; }
 .cm-mark { position: absolute; inset-block-start: 50%; inset-inline-start: calc(8px + (100% - 16px) * var(--cm-at)); pointer-events: none; }
-.cm-mark--range { inline-size: calc((100% - 16px) * (var(--cm-to) - var(--cm-at))); block-size: 19px; translate: 0 -50%; border: solid var(--cm-ink); border-width: 0 1px; background: linear-gradient(var(--cm-ink), var(--cm-ink)) top / 100% 1px no-repeat, linear-gradient(var(--cm-ink), var(--cm-ink)) bottom / 100% 1px no-repeat; box-shadow: 0 0 14px #ffffff52; }
+.cm-mark--range { inline-size: calc((100% - 16px) * (var(--cm-to) - var(--cm-at))); block-size: 19px; translate: 0 -50%; border: 1px solid #ffffffc9; border-radius: 4px; background: linear-gradient(105deg, transparent 20%, #ffffff8f 32%, transparent 44% 70%, #ffffff5c 78%, transparent 88%), linear-gradient(100deg, #ff9ecb73, #ffe9a873, #a5ffdc73, #9cc9ff73, #d3aaff73); box-shadow: 0 0 14px #ffffff52; }
 .cm-mark--point { inline-size: 1px; block-size: 27px; translate: -50% -50%; background: var(--cm-ink); box-shadow: 0 0 9px #fff9; }
 .cm-mark--arrow { inset-block-start: 0; translate: -50% -4px; font-size: 13px; line-height: 1; }
 .cm-item-icon { flex: none; inline-size: 32px; block-size: 32px; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.15; }
@@ -320,7 +320,6 @@
   & .cm-item-icon[data-motion="draw"] path { animation: cm-item-draw 620ms calc(var(--cm-stroke) * 70ms) cubic-bezier(.4,0,.2,1) backwards; }
   & .cm-item-icon[data-motion="undo"] path { animation: cm-item-undo 900ms calc(var(--cm-stroke) * 55ms) ease-in-out forwards; }
   & .cm-item-icon[data-item="gilding"][data-motion] { animation: cm-item-shimmer 700ms ease-in-out; }
-  & .cm-mark { animation: cm-mark-in 420ms ease-out; }
   & .cm-result:not([data-instant]) .cm-comparison { animation: cm-open-samples 340ms cubic-bezier(.33,.12,.25,1) both; }
   & .cm-result:not([data-instant]) .cm-score-label { animation: cm-result-in 260ms 220ms ease-out both; }
   & .cm-result:not([data-instant]) .cm-result-actions .cm-action { animation: cm-result-in 300ms ease-out both; }

@@ -1,7 +1,7 @@
 import type { HandId } from "./color-room";
-import { playItemSound } from "./item-audio";
+import { playGlassSound, playItemSound } from "./item-audio";
 
-type Sound = "tick" | "fail" | 0 | 80 | 90 | 95 | 100;
+type Sound = "tick" | "fail" | "round" | "gilding" | "signature" | "missed" | 0 | 80 | 90 | 95 | 100;
 type Voice = readonly [frequency: number, delay: number, duration: number];
 
 // Soft, short transients for counting; progressively richer phrases on lock.
@@ -9,6 +9,10 @@ const cues: Record<Exclude<Sound, "tick" | 0>, readonly Voice[]> = {
   80: [[523.25, 0, .19]],
   90: [[523.25, 0, .18], [698.46, .09, .25]],
   95: [[523.25, 0, .18], [659.25, .08, .22], [783.99, .16, .31]],
+  round: [[98, 0, .2], [392, .01, .16], [587.33, .05, .24]],
+  gilding: [[98, 0, .24], [783.99, .01, .2], [1174.66, .06, .24], [1567.98, .12, .3], [2349.32, .19, .42]],
+  signature: [[65.41, 0, .42], [130.81, 0, .34], [523.25, .02, .5], [783.99, .09, .5], [1046.5, .17, .62], [1567.98, .26, .6]],
+  missed: [[220, 0, .16], [164.81, .11, .2], [82.41, .23, .42]],
   fail: [[311.13, 0, .2], [233.08, .13, .24], [155.56, .28, .5]],
   100: [[523.25, 0, .25], [783.99, .08, .26], [1046.5, .17, .43], [1318.51, .17, .34]],
 };
@@ -70,8 +74,13 @@ export class ColorAudio {
     }
   };
 
-  playItem = (id: HandId, level = 1) => {
-    if (this.enabled && this.context?.state === "running" && this.output && !document.hidden) playItemSound(this.context, this.output, id, level);
+  /** `delay` is in seconds. */
+  playItem = (id: HandId, level = 1, delay = 0) => {
+    if (this.enabled && this.context?.state === "running" && this.output && !document.hidden) playItemSound(this.context, this.output, id, level, delay);
+  };
+
+  playGlass = () => {
+    if (this.enabled && this.context?.state === "running" && this.output && !document.hidden) playGlassSound(this.context, this.output);
   };
 
   close() {

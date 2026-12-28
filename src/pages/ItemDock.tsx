@@ -95,7 +95,7 @@ function sinkAway(dock: HTMLElement) {
   const app = dock.closest(".cm-app"), cards = [...dock.querySelectorAll<HTMLElement>(".gc")];
   if (!app || !cards.length) return;
   const poses = cards.map(card => { const { transform, opacity } = getComputedStyle(card); return { transform, opacity }; });
-  const veils = [".cm-dock-shade", ".cm-dock-dim", ".cm-dock-pass", ".cm-dock-actions"];
+  const veils = [".cm-dock-shade", ".cm-dock-dim", ".cm-dock-pass", ".cm-dock-aside", ".cm-dock-actions"];
   const shown = veils.map(name => { const veil = dock.querySelector(name); return veil ? getComputedStyle(veil).opacity : "0"; });
   const copy = dock.cloneNode(true) as HTMLElement;
   copy.dataset.leaving = "";
@@ -138,9 +138,9 @@ const viewport = () => ({ width: document.documentElement.clientWidth, height: w
  * The hand along the bottom of the screen, and the cards on offer above it.
  * `actions` is what can be done with the raised card; `isOff` greys out cards that can't be played now.
  */
-export default function ItemDock({ items, offer = [], info, isOff, actions, still, audio, onTake, onDecline }: {
+export default function ItemDock({ items, offer = [], info, isOff, actions, aside, still, audio, onTake, onDecline }: {
   items: readonly HandId[]; offer?: readonly HandId[]; info: (id: HandId) => Info; isOff?: (id: HandId) => unknown;
-  actions?: (id: HandId, close: () => void) => ReactNode; still: boolean; audio: ColorAudio; onTake?: (id: HandId) => void; onDecline?: () => void;
+  actions?: (id: HandId, close: () => void) => ReactNode; /** Shown above the cards on offer. */ aside?: ReactNode; still: boolean; audio: ColorAudio; onTake?: (id: HandId) => void; onDecline?: () => void;
 }) {
   const [{ width, height }, setSize] = useState(viewport);
   useEffect(() => {
@@ -261,6 +261,7 @@ export default function ItemDock({ items, offer = [], info, isOff, actions, stil
             }} />
         ))}
         {passed.map(({ card, pose }) => <GlassCard key={card.uid} id={card.id} info={info(card.id)} pose={pose} order={0} still={still} disabled gone onPick={() => {}} />)}
+        {choosing && aside && <div className="cm-dock-aside" inert={leaving} style={{ insetBlockEnd: offerBottom + card.height * offerScale + 26 }}>{aside}</div>}
         {choosing && <button type="button" className="cm-dock-pass" disabled={leaving} style={{ insetBlockEnd: offerBottom - 72 }} onClick={decline}>포기하고 넘어가기</button>}
       </div>
       {picked && <div className="cm-dock-actions" key={picked.uid} ref={row} aria-live="polite">{actions?.(picked.id, close)}</div>}

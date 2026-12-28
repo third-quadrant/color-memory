@@ -1,7 +1,8 @@
 import { Hono } from "hono";
 import { boardId, cleanNickname, gradeRun, nicknameKey, parseBoard, rankableDay, type Ranking, type RankingRow, type Submitted } from "../src/lib/color-ranking";
-import { type Bindings, bad, isUuid, pagesCors, playerId, rateLimited } from "./lib";
+import { type Bindings, bad, isUuid, pagesCors, rateLimited } from "./lib";
 import { checkName } from "./name-check";
+import { nameOwner } from "./session";
 
 const ranking = new Hono<{ Bindings: Bindings }>();
 
@@ -36,7 +37,7 @@ const NAME_TAKEN = "이미 다른 사람이 쓰는 닉네임이에요";
 ranking.get("/", async c => {
   const board = parseBoard(c.req.query("board") ?? "");
   if (!board) return bad(c, "없는 랭킹이에요", 404);
-  const me = await playerId(c) ?? "";
+  const me = await nameOwner(c) ?? "";
   const [rows, player] = await c.env.DB.batch([
     c.env.DB.prepare(`${RANKED} SELECT rank, name, points, rounds, owner IS ?2 AS mine FROM ranked WHERE rank <= 20 OR owner = ?2 ORDER BY rank`).bind(boardId(board), me),
     c.env.DB.prepare("SELECT name FROM ranking_player WHERE owner = ?").bind(me),
@@ -49,7 +50,7 @@ ranking.get("/", async c => {
 });
 
 ranking.post("/name", async c => {
-  const me = await playerId(c);
+  const me = await nameOwner(c);
   const body = await c.req.json().catch(() => null) as { nickname?: unknown } | null;
   const nickname = cleanNickname(body?.nickname);
   if (!me) return bad(c, "새로고침한 뒤 다시 시도해 주세요");
@@ -62,7 +63,7 @@ ranking.post("/name", async c => {
 });
 
 ranking.post("/runs", async c => {
-  const me = await playerId(c);
+  const me = await nameOwner(c);
   const body = await c.req.json().catch(() => null) as { id?: unknown; board?: unknown; nickname?: unknown; moves?: unknown } | null;
   const id = isUuid(body?.id) ? body.id : undefined;
   const board = typeof body?.board === "string" ? parseBoard(body.board) : undefined;

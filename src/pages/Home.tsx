@@ -14,11 +14,12 @@ import { illusionSurround, readVariant, saveVariant, type Variant } from "../lib
 import { playScreenMotion, playTimeline } from "../lib/color-motion";
 import { readGameRecords, readLegacyRecords, writeGameRecord, type LegacyRecords, type Records } from "../lib/color-records";
 import {
-  itemOffers, pointMultiplier, readSurvivalEnabled, readSurvivalRecords, saveSurvivalEnabled, shownAccuracy, survivalRounds, survivalScore, survives, writeSurvivalRecord,
+  isExposed, itemOffers, nextRoundCases, pointMultiplier, readSurvivalEnabled, readSurvivalRecords, saveSurvivalEnabled, shownAccuracy, survivalRounds, survivalScore, survives, writeSurvivalRecord,
   type SurvivalRecords,
 } from "../lib/color-survival";
 import { rankableDay, type Board } from "../lib/color-ranking";
-import { readNickname, saveNickname } from "../lib/ranking-client";
+import { recordGame } from "../lib/account-client";
+import { saveNickname, useNickname } from "../lib/ranking-client";
 import { roomFromSearch } from "../lib/room-client";
 import { closerColor, evaluateColor } from "../lib/perceptual-color";
 import { DailyEntry, DailyStreak, dailyTitle } from "./ColorDaily";
@@ -27,17 +28,21 @@ import { ItemsUsed, unusable } from "./ColorItems";
 import { Choices, RankingDialog, RankingEntry, RankingSubmit, modeNames } from "./ColorRanking";
 import ColorResult, { LiveScore, RoundRecaps, type Result } from "./ColorResult";
 import ColorRoom, { RoomEntry } from "./ColorRoom";
+import { AccountButton, AccountDialog } from "./Account";
+import { AwardReveal } from "./Awards";
 import ItemDock from "./ItemDock";
-import { Diptych, GameSample, Slider, Switch, useGamePreferences } from "./ColorStage";
+import StageFrame, { castItem } from "./StageFrame";
+import { NextRound, RoundIntro } from "./RoundBriefing";
+import { AfterimageVeil, Diptych, GameSample, Slider, Switch, useGamePreferences } from "./ColorStage";
 import "./color-memory.css";
 import "./item-cards.css";
 
 type Session = { mode: ModeId; variant: Variant; survival: boolean; itemMode: boolean; survivalRecords: SurvivalRecords; itemRecords: SurvivalRecords; daily?: Daily & { previousMode: ModeId }; records: Record<Variant, Records>; legacy: LegacyRecords };
 type Play = Session & { round: number; target: Hsl; guess: Hsl; results: Result[]; items: ItemId[]; used: ItemEffect[]; other?: Hsl; side: 0 | 1 };
-type State = (Session & { phase: "ready" }) | (Play & { phase: "memory" | "reproduce" }) | (Play & { phase: "evaluate"; revealed: boolean; offer: ItemId[] })
+type State = (Session & { phase: "ready" }) | (Play & { phase: "intro" | "memory" | "reproduce" }) | (Play & { phase: "evaluate"; revealed: boolean; offer: ItemId[] })
   | (Session & { phase: "over"; results: Result[]; newRecord: boolean });
 type Action = { type: "select"; mode: ModeId } | { type: "variant"; variant: Variant } | { type: "survival"; survival: boolean } | { type: "items"; itemMode: boolean } | { type: "start"; daily?: Daily; target: Hsl } | { type: "continue"; target?: Hsl }
-  | { type: "memorized" | "switch" | "revealed" | "decline" | "reset" } | { type: "submit"; rolled: ItemId[] }
+  | { type: "introduced" | "memorized" | "switch" | "revealed" | "decline" | "reset" } | { type: "submit"; rolled: ItemId[] }
   | { type: "use"; id: ItemId; rolls: [number, number]; target: Hsl } | { type: "take"; id: ItemId } | { type: "adjust"; channel: Channel; value: number };
 const holdsHand = (state: State): state is State & { phase: "reproduce" | "evaluate" } => state.phase === "reproduce" || state.phase === "evaluate";
 type Screen = { current: State; incoming?: State; entering?: boolean };
@@ -70,10 +75,12 @@ function reducer(state: State, action: Action): State {
       if (state.phase !== "ready" && !(state.phase === "over" && isSurvival(state))) return state;
       const mode = action.daily ? "full" : state.mode;
       return {
-        ...session(state), mode, daily: action.daily && { ...action.daily, previousMode: state.mode }, phase: "memory",
+        ...session(state), mode, daily: action.daily && { ...action.daily, previousMode: state.mode }, phase: "intro",
         round: 1, target: action.target, guess: initialGuess(mode, action.target), results: [], items: [], used: [], side: 0,
       };
     }
+    case "introduced":
+      return state.phase === "intro" ? { ...state, phase: "memory" } : state;
     case "memorized":
       return state.phase === "memory" ? { ...state, phase: "reproduce" } : state;
     case "adjust":
@@ -86,7 +93,7 @@ function reducer(state: State, action: Action): State {
       const items = state.items.filter((_, index) => index !== state.items.indexOf(id));
       const result = evaluateColor(state.mode, state.target, state.guess);
       if (id === "blank") return {
-        ...state, phase: "memory", items, used: [], other: undefined, side: 0, round: state.round + 1, results: [...state.results, { ...result, items: [...state.used.map(effect => effect.id), id] }],
+        ...state, phase: "intro", items, used: [], other: undefined, side: 0, round: state.round + 1, results: [...state.results, { ...result, items: [...state.used.map(effect => effect.id), id] }],
         target: action.target, guess: initialGuess(state.mode, action.target),
       };
       return { ...state, items, other: id === "diptych" ? state.guess : state.other, used: [...state.used, itemEffect(id, { mode: state.mode, target: state.target, guess: state.guess, accuracy: shownAccuracy(result), rolls: action.rolls, used: state.used })] };
@@ -128,7 +135,7 @@ function reducer(state: State, action: Action): State {
           records: newRecord ? { ...state.records, [state.variant]: { ...bucket, [state.mode]: { total: points, completedRounds: state.round } } } : state.records,
         };
       }
-      return action.target ? { ...state, phase: "memory", round: state.round + 1, target: action.target, guess: initialGuess(state.mode, action.target), used: [], other: undefined, side: 0 } : state;
+      return action.target ? { ...state, phase: "intro", round: state.round + 1, target: action.target, guess: initialGuess(state.mode, action.target), used: [], other: undefined, side: 0 } : state;
     }
     case "reset":
       return state.phase === "over" ? { ...session(state), phase: "ready", mode: state.daily?.previousMode ?? state.mode, daily: undefined } : state;
@@ -138,7 +145,7 @@ function reducer(state: State, action: Action): State {
 function screenReducer(screen: Screen, action: ScreenAction): Screen {
   if (action.type === "commit") return screen.incoming ? { current: screen.incoming, entering: true } : screen;
   if (action.type === "entered") return screen.entering ? { current: screen.current } : screen;
-  if (screen.incoming || (screen.entering && action.type !== "revealed")) return screen;
+  if (screen.incoming || (screen.entering && action.type !== "revealed" && action.type !== "introduced")) return screen;
   const next = reducer(screen.current, action);
   if (next === screen.current) return screen;
   return next.phase === screen.current.phase ? { ...screen, current: next } : { current: screen.current, incoming: next };
@@ -176,10 +183,12 @@ function SoloGame() {
   const survival = isSurvival(state);
   const itemMode = isItems(state);
   const [replaying, setReplaying] = useState(false);
+  const [veiled, setVeiled] = useState(false);
+  const [wiping, setWiping] = useState(false);
   const { audio, soundEnabled, reduced, soundControl, motionControl } = useGamePreferences();
-  const [nickname, setNickname] = useState(readNickname);
+  const nickname = useNickname();
+  const [accountOpen, setAccountOpen] = useState(false);
   const [openBoard, setOpenBoard] = useState<Board>();
-  const changeNickname = (next: string) => { saveNickname(next); setNickname(next); };
   const { search } = useLocation();
   const invited = !!parseDaily(search);
   const play = new URLSearchParams(search).get("play");
@@ -190,6 +199,7 @@ function SoloGame() {
   const main = useRef<HTMLElement>(null);
   const screenElement = useRef<HTMLDivElement>(null);
   const lastPhase = useRef(phase);
+  const introduced = useCallback(() => dispatch({ type: "introduced" }), []);
   const memorized = useCallback(() => dispatch({ type: "memorized" }), []);
   const revealed = useCallback(() => dispatch({ type: "revealed" }), []);
   const changeChannel = useCallback((channel: Channel, value: number) => dispatch({ type: "adjust", channel, value }), []);
@@ -238,6 +248,14 @@ function SoloGame() {
   }, [shouldSave, survival, itemMode, variant, modeId, total, bestSurvival]);
   const survivalRound = survival && state.phase !== "ready" && state.phase !== "over" ? survivalRounds(state.results)[state.round - 1] : undefined;
   useEffect(() => { if (dailyOver) { saveDailyDay(dailyOver); saveDailyBest(dailyOver, scoreHundredths(total)); } }, [dailyOver, total]);
+  const finished = state.phase === "over" ? state.results : undefined;
+  useEffect(() => {
+    if (!finished) return;
+    const moves = finished.map(({ target, guess, items }) => ({ target, guess, items }));
+    recordGame({ id: crypto.randomUUID(), at: Date.now(), mode: modeId, variant: dailyOver ? "standard" : variant, moves, ...(dailyOver ? { kind: "daily", day: dailyOver } : survival ? { kind: "survival", items: itemMode } : { kind: "rounds" }) });
+    // One finished game is one list of results.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [finished]);
   const best = state.records[variant][modeId];
   const bestLabel = (survival ? bestSurvival : best) && `${formatPoints(survival ? bestSurvival!.points : best!.total)}점`;
   const legacy = !illusion && !survival && state.legacy[modeId];
@@ -251,14 +269,26 @@ function SoloGame() {
   };
   const used = state.phase === "reproduce" ? state.used : [];
   const multiplier = survivalRound ? pointMultiplier(survivalRound, used.map(effect => effect.id)) : 1;
-  const spendItem = (id: ItemId) => {
+  const spendItem = (id: ItemId, from: HTMLElement) => {
     if (soundEnabled) audio.unlock();
-    audio.playItem(id);
-    if (id === "afterimage") setReplaying(true);
-    dispatch({ type: "use", id, rolls: [Math.random(), Math.random()], target: makeTarget(state.mode, state.phase === "reproduce" ? state.target : undefined) });
+    const use = () => dispatch({ type: "use", id, rolls: [Math.random(), Math.random()], target: makeTarget(state.mode, state.phase === "reproduce" ? state.target : undefined) });
+    if (id === "blank" && !reduced) {
+      // The next round waits behind the pane, so nothing here may change until it covers the screen.
+      setWiping(true);
+      castItem({ id, from, use: used.length, audio, still: reduced, onCover: () => { setWiping(false); use(); } });
+      return;
+    }
+    castItem({ id, from, use: used.length, audio, still: reduced });
+    if (id === "afterimage") setVeiled(true);
+    use();
   };
   const whyNot = (id: HandId) => isHelper(id) ? unusable(id, state.mode, used) : undefined;
   const playing = state.phase !== "ready" && state.phase !== "over";
+  const usedIds = used.map(effect => effect.id);
+  const nextRound = !survivalRound || (state.phase !== "reproduce" && state.phase !== "evaluate") ? undefined
+    : state.phase === "reproduce" ? <NextRound round={state.round + 1} cases={() => nextRoundCases(state.results, usedIds)}
+      lit={usedIds.includes("exposure")} skipped={state.items.includes("blank") && canUseItem("blank", state.mode, used) ? () => nextRoundCases(state.results, [...usedIds, "blank"])[0]!.next : undefined} />
+    : survives(state.results.at(-1)!, survivalRound) ? <NextRound round={state.round + 1} cases={() => [{ from: 0, to: 100, next: survivalRounds(state.results).at(-1) }]} /> : undefined;
   useEffect(() => {
     if (!playing) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -270,22 +300,28 @@ function SoloGame() {
     : survival && total > 0 ? survivalBoard : undefined;
   const gameTitle = state.daily ? dailyTitle : itemMode ? "아이템전" : survival ? "서바이벌" : "색을 기억하다";
   const graded = state.phase === "ready" ? [] : state.phase === "evaluate" ? state.results.slice(0, -1) : state.results;
+  const reproduceSurround = illusion && state.phase === "reproduce" ? illusionSurround(state.round, "reproduce") : undefined;
+  const sample = state.phase !== "reproduce" ? undefined : state.other
+    ? <Diptych color={state.guess} other={state.other} side={state.side} surround={reproduceSurround} onSwitch={() => dispatch({ type: "switch" })} />
+    : <GameSample kind="guess" color={state.guess} surround={reproduceSurround} />;
   const earned = survival ? survivalScore(graded).points : sum(graded);
   return (
     <div className="cm-app" data-hand={itemMode && playing || undefined} data-effects={reduced ? "off" : "on"}>
       <a className="cm-skip" href="#game">게임으로 바로 가기</a>
       <div className="cm-shell">
         <main id="game" ref={main} tabIndex={-1} data-stage={phase} aria-labelledby={incoming ? undefined : "game-title"}>
-          <div ref={screenElement} key={phase} className="cm-screen" data-transition={incoming ? "exit" : entering ? "enter" : "idle"} data-screen={phase} inert={!!incoming || (entering && phase !== "memory" && phase !== "evaluate")}>
+          <div ref={screenElement} key={phase} className="cm-screen" data-transition={incoming ? "exit" : entering ? "enter" : "idle"} data-screen={phase} inert={!!incoming || (entering && phase !== "intro" && phase !== "memory" && phase !== "evaluate")}>
           {state.phase === "over" ? <div className="cm-mast cm-mast-spacer" aria-hidden="true" /> : state.phase !== "ready" && state.phase !== "evaluate" && (
             <header className="cm-mast" data-screen-entry={phase === "memory" ? "" : undefined}>
               <LiveScore title={gameTitle} points={earned} />
-              <div>{illusion && <span className="cm-illusion-tag">착시 모드</span>}<span lang="en">{mode.name}</span>{survivalRound && <span className="cm-threshold">기준 {survivalRound.threshold}{multiplier > 1 && <b aria-label={`점수 ${multiplier}배`}>×{multiplier}</b>}</span>}{survival
+              <div>{illusion && <span className="cm-illusion-tag">착시 모드</span>}<span lang="en">{mode.name}</span>{phase !== "intro" && <>{survivalRound && <span className="cm-threshold">{survivalRound.threshold}점 컷{multiplier > 1 && <b aria-label={`점수 ${multiplier}배`}>×{multiplier}</b>}</span>}{survival
                 ? <span className="cm-round-number" key={state.round} aria-label={`라운드 ${state.round}`}>{ordinal(state.round)}</span>
-                : <span className="cm-round-number" key={state.round} aria-label={`라운드 ${state.round} / ${ROUND_COUNT}`}>{ordinal(state.round)} / {ordinal(ROUND_COUNT)}</span>}</div>
+                : <span className="cm-round-number" key={state.round} aria-label={`라운드 ${state.round} / ${ROUND_COUNT}`}>{ordinal(state.round)} / {ordinal(ROUND_COUNT)}</span>}</>}</div>
             </header>
           )}
           {state.phase === "ready" ? (
+            <>
+            <AccountButton onOpen={() => setAccountOpen(true)} />
             <div className="cm-ready" key={menu ?? "main"} data-menu={menu}>
               {!menu ? <>
                 <div className="cm-front-title">
@@ -331,29 +367,33 @@ function SoloGame() {
                         <button className="cm-action cm-action--solid" onClick={start}>게임 시작</button>
                       </div>
                     </>}
-                    <RankingEntry nickname={nickname} onNickname={changeNickname} onOpen={() => setOpenBoard(format === "survival" ? survivalBoard : { kind: "daily", day: dailyDay() })} />
+                    <RankingEntry nickname={nickname} onNickname={saveNickname} onOpen={() => setOpenBoard(format === "survival" ? survivalBoard : { kind: "daily", day: dailyDay() })} />
                   </div>
                 )}
               </>}
               <div className="cm-preferences">{soundControl}{motionControl}</div>
             </div>
+            </>
           ) : (
             <>
+              {state.phase === "intro" && <RoundIntro round={state.round} exposureMs={survivalRound?.exposureMs ?? exposureMs(state.round)} factor={survivalRound && isExposed(survivalRound) ? 2 : 1}
+                survival={survivalRound} leaving={!!incoming} onDone={introduced} />}
               {state.phase === "memory" && <MemoryStage key={state.round} target={state.target} duration={survivalRound?.exposureMs ?? exposureMs(state.round)} onDone={memorized} covered={!!incoming}
                 surround={illusion ? illusionSurround(state.round, "memory") : undefined} />}
               {state.phase === "reproduce" && (
                 <>
-                  <div className="cm-stage-head"><h1 id="game-title">기억한 색을 맞추세요</h1><p>시간 제한 없음</p></div>
-                  {replaying && used.some(effect => effect.id === "afterimage")
-                    ? <GameSample kind="target" color={state.target} surround={illusion ? illusionSurround(state.round, "memory") : undefined} />
-                    : state.other ? <Diptych color={state.guess} other={state.other} side={state.side} surround={illusion ? illusionSurround(state.round, "reproduce") : undefined} onSwitch={() => dispatch({ type: "switch" })} />
-                    : <GameSample kind="guess" color={state.guess} surround={illusion ? illusionSurround(state.round, "reproduce") : undefined} />}
+                  <div className="cm-stage-head"><h1 id="game-title">기억한 색을 맞추세요</h1><div className="cm-stage-aside"><p>시간 제한 없음</p>{nextRound}</div></div>
+                  <StageFrame used={used} name={nickname} signable={itemMode} color={state.guess}>
+                    {replaying && used.some(effect => effect.id === "afterimage")
+                      ? <GameSample kind="target" color={state.target} surround={illusion ? illusionSurround(state.round, "memory") : undefined} />
+                      : veiled ? <AfterimageVeil surround={reproduceSurround} onLook={() => { audio.playItem("afterimage"); setVeiled(false); setReplaying(true); }}>{sample}</AfterimageVeil> : sample}
+                  </StageFrame>
                   {used.length > 0 && <ItemsUsed used={used} info={id => ITEMS[id]} />}
-                  <div className="cm-play-actions" inert={replaying}>
+                  <div className="cm-play-actions" inert={replaying || veiled || wiping} data-veiled={veiled || undefined}>
                     <div className="cm-controls" role="group" aria-label="색상 조절">
                       {mode.channels.map(channel => <Slider key={channel} channel={channel} color={state.guess} effects={used} onChange={changeChannel} />)}
                     </div>
-                    <button className="cm-action" onClick={() => {
+                    <button className="cm-action" data-moves-on onClick={() => {
                       if (soundEnabled) audio.unlock();
                       dispatch({ type: "submit", rolled: itemMode ? rollItems(state.mode) : [] });
                     }}>색 제출</button>
@@ -363,7 +403,7 @@ function SoloGame() {
               )}
               {state.phase === "evaluate" && (
                 <ColorResult title={gameTitle} earned={earned} result={state.results[state.results.length - 1]!} mode={state.mode}
-                   round={state.round} illusion={illusion} survival={survivalRound} reduced={reduced} audio={audio} soundControl={soundControl} blocked={state.offer.length > 0} onComplete={revealed}
+                   round={state.round} illusion={illusion} survival={survivalRound} reduced={reduced} audio={audio} soundControl={soundControl} blocked={state.offer.length > 0} nextInfo={nextRound} onComplete={revealed}
                   onContinue={() => dispatch({ type: "continue", target: !survival && state.round === ROUND_COUNT ? undefined
                     : state.daily ? dailyPalette(state.daily.day)[state.round] : makeTarget(state.mode, state.target) })} />
               )}
@@ -383,7 +423,7 @@ function SoloGame() {
                    {state.daily && <time className="cm-daily-result-date" dateTime={state.daily.day}>{formatDailyDay(state.daily.day)}</time>}
                    {state.daily && playedOnTime(state.daily.day) && <DailyStreak today={state.daily.day} finished animate={!reduced} />}
                    {board && <RankingSubmit board={board} moves={state.results.map(({ target, guess, items }) => ({ target, guess, items }))}
-                     nickname={nickname} onNickname={changeNickname} onOpen={() => setOpenBoard(board)} />}
+                     nickname={nickname} onNickname={saveNickname} onOpen={() => setOpenBoard(board)} />}
                    <RoundRecaps results={state.results} mode={state.mode} illusion={illusion} survival={survival} />
                    {!survival && <button className="cm-action" onClick={() => dispatch({ type: "reset" })}>{state.daily ? "시작 화면으로" : "다시 플레이"}</button>}
                 </div>
@@ -393,10 +433,12 @@ function SoloGame() {
           </div>
         </main>
       </div>
-      {itemMode && holdsHand(state) && (!incoming || holdsHand(incoming)) && <ItemDock items={state.items} offer={state.phase === "evaluate" && state.revealed ? state.offer : undefined} info={id => ITEMS[id as ItemId]} still={reduced} audio={audio}
-        isOff={state.phase === "reproduce" ? whyNot : undefined} actions={state.phase === "reproduce" ? (id, close) => whyNot(id) ? <p>{whyNot(id)}</p>
-          : <button type="button" className="cm-action" disabled={replaying || !!incoming} onClick={() => { close(); if (isHelper(id)) spendItem(id); }}>쓰기</button> : undefined}
-        onTake={id => { if (isHelper(id)) dispatch({ type: "take", id }); }} onDecline={() => dispatch({ type: "decline" })} />}
+      {itemMode && holdsHand(state) && (!incoming || holdsHand(incoming)) && <ItemDock items={wiping ? state.items.filter((_, index) => index !== state.items.indexOf("blank")) : state.items} offer={state.phase === "evaluate" && state.revealed ? state.offer : undefined} info={id => ITEMS[id as ItemId]} still={reduced} audio={audio}
+        isOff={state.phase === "reproduce" ? whyNot : undefined} actions={state.phase === "reproduce" ? (id, close) => veiled ? <p>잔상을 먼저 눌러서 봐 주세요</p> : whyNot(id) ? <p>{whyNot(id)}</p>
+          : <button type="button" className="cm-action" disabled={replaying || wiping || !!incoming} onClick={event => { if (isHelper(id)) spendItem(id, event.currentTarget); close(); }}>쓰기</button> : undefined}
+        aside={nextRound} onTake={id => { if (isHelper(id)) dispatch({ type: "take", id }); }} onDecline={() => dispatch({ type: "decline" })} />}
+      {accountOpen && <AccountDialog still={reduced} onClose={() => setAccountOpen(false)} />}
+      <AwardReveal hold={playing || accountOpen || !!incoming} still={reduced} audio={audio} />
       {openBoard && <RankingDialog initial={openBoard} onClose={() => setOpenBoard(undefined)} />}
     </div>
   );

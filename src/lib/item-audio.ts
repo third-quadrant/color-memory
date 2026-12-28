@@ -3,9 +3,8 @@ import type { HandId } from "./color-room.ts";
 type Tone = { at?: number; for: number; gain: number; to?: number; attack?: number; type?: OscillatorType };
 type Noise = { at?: number; for: number; gain: number; to?: number; attack?: number; filter?: BiquadFilterType; q?: number };
 
-/** Each item is played from scratch: tones for light, filtered noise for paper, brush and shutter. */
-export function playItemSound(ctx: BaseAudioContext, destination: AudioNode, id: HandId, level = 1) {
-  const start = ctx.currentTime + .01;
+function instruments(ctx: BaseAudioContext, destination: AudioNode, level: number, delay: number) {
+  const start = ctx.currentTime + .01 + delay;
   const output = ctx.createGain();
   output.gain.value = level;
   output.connect(destination);
@@ -43,7 +42,22 @@ export function playItemSound(ctx: BaseAudioContext, destination: AudioNode, id:
     source.connect(tint).connect(envelope(time, length, gain, attack));
     source.start(time);
   };
+  return { tone, noise };
+}
 
+/** A pane struck once: the crack, then splinters falling away as dust. */
+export function playGlassSound(ctx: BaseAudioContext, destination: AudioNode) {
+  const { tone, noise } = instruments(ctx, destination, .75, 0);
+  noise(5200, { for: .05, gain: .3, attack: .001, filter: "highpass" });
+  tone(2093, { for: .16, gain: .05, to: 1760, attack: .001 });
+  for (let piece = 0; piece < 12; piece++)
+    tone(2600 + Math.random() * 4200, { at: .15 + piece * .022 + Math.random() * .03, for: .05 + Math.random() * .16, gain: .026 - piece * .0014, attack: .001 });
+  noise(7800, { at: .16, for: .42, gain: .1, to: 3600, attack: .03, filter: "highpass" });
+}
+
+/** Each item is played from scratch: tones for light, filtered noise for paper, brush and shutter. */
+export function playItemSound(ctx: BaseAudioContext, destination: AudioNode, id: HandId, level = 1, delay = 0) {
+  const { tone, noise } = instruments(ctx, destination, level, delay);
   switch (id) {
     case "outline": // A pencil drawn round in short strokes.
       [[0, .12], [.15, .09], [.27, .15], [.46, .2]].forEach(([at, length], index) =>

@@ -13,7 +13,7 @@ export const intIn = (v: unknown, min: number, max: number, fallback: number) =>
   return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
 };
 
-export const bad = (c: Context, message: string, status: 400 | 403 | 404 | 409 | 429 = 400) => c.json({ error: message }, status);
+export const bad = (c: Context, message: string, status: 400 | 401 | 403 | 404 | 409 | 429 = 400) => c.json({ error: message }, status);
 
 /**
  * 서버 오류를 로그 한 덩어리로: 메시지와 stack, 그리고 cause 를 다섯 단계까지. 미리보기의
@@ -87,7 +87,7 @@ export async function sha256(text: string) {
 export const pagesCors = cors({
   origin: "https://third-quadrant.github.io",
   allowMethods: ["GET", "POST"],
-  allowHeaders: ["content-type", "x-player-key"],
+  allowHeaders: ["content-type", "x-player-key", "x-session"],
   maxAge: 86400,
 });
 
@@ -122,10 +122,9 @@ export async function purgeAfter(db: D1Database, anchorIso: string | undefined, 
   return true;
 }
 
-/** 같은 IP 가 window 초 안에 limit 번 넘게 쓰면 막는다. 테이블 rate_limit 이 schema.sql 에 있어야 한다. */
-export async function rateLimited(c: Context<{ Bindings: Bindings }>, bucket: string, limit: number, windowSec: number) {
-  const ip = c.req.header("cf-connecting-ip") ?? "local";
-  const key = `${bucket}:${await sha256(ip)}`;
+/** 같은 IP(또는 subject)가 window 초 안에 limit 번 넘게 쓰면 막는다. 테이블 rate_limit 이 schema.sql 에 있어야 한다. */
+export async function rateLimited(c: Context<{ Bindings: Bindings }>, bucket: string, limit: number, windowSec: number, subject = c.req.header("cf-connecting-ip") ?? "local") {
+  const key = `${bucket}:${await sha256(subject)}`;
   const now = Math.floor(Date.now() / 1000);
   const count = await c.env.DB.prepare(`INSERT INTO rate_limit (key, count, window_start) VALUES (?1, 1, ?2)
     ON CONFLICT(key) DO UPDATE SET count = CASE WHEN ?2 - window_start >= ?3 THEN 1 ELSE count + 1 END, window_start = CASE WHEN ?2 - window_start >= ?3 THEN ?2 ELSE window_start END
